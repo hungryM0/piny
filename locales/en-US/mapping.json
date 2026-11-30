@@ -3,8 +3,6 @@
   "mapping.mergeWebDomain": {"$type":"message","body":{"$op":"concat","parts":["Merge into ",{"$op":"arg","name":"domain"}]}},
   "mapping.deletionMembers": "Included identities",
   "mapping.deletionLinks": "Links or independent-site exceptions to remove",
-  "mapping.deletionReminders": "Reminders to delete",
-  "mapping.deletionSharedReminders": "Shared reminders to keep",
   "mapping.deletionPendingChanges": "Save or cancel your classification changes first",
   "mapping.objectDeleted": "Selected item deleted",
   "mapping.webLinks": "Automatic group",

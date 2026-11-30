@@ -7,7 +7,6 @@ pub mod imports;
 pub mod mini;
 pub mod preferences;
 pub mod recent;
-pub mod shortcuts;
 pub mod storage;
 pub mod today;
 pub mod tracking;

@@ -1,15 +1,9 @@
 use super::Client;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use patina_activity_model::{self as model, AppEdit, DaySummary, Recent};
-use patina_desktop_protocol::{FromReply, RequestError, WindowRequest, tools::ToolCall};
+use patina_desktop_protocol::{RequestError, WindowRequest};
 
 impl Client {
-    pub(crate) fn tool<T: FromReply>(
-        &self,
-        call: ToolCall<T>,
-    ) -> impl Future<Output = Result<T, RequestError>> + 'static {
-        self.request(WindowRequest::Tools(call.into_request()))
-    }
     pub(crate) fn load_today_summary(
         &self,
     ) -> impl Future<Output = Result<DaySummary, RequestError>> + 'static {
@@ -145,7 +139,7 @@ impl Client {
         old: model::AppPreferences,
         next: model::AppPreferences,
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
-        self.request(WindowRequest::SavePreferences(old, next))
+        self.request(WindowRequest::SavePreferences(old, Box::new(next)))
     }
     pub(crate) fn history_modes(
         &self,

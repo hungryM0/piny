@@ -29,8 +29,6 @@ fn counts(db: &Path) -> Result<Vec<i64>, Error> {
             "SELECT COUNT(*) FROM anonymous_activity",
             "SELECT COUNT(*) FROM icon_cache WHERE lower(exe_name)='studio.exe'",
             "SELECT COUNT(*) FROM settings WHERE key='__app_link::writer.exe'",
-            "SELECT COUNT(*) FROM tool_activity_reminder_rules WHERE exe_name='studio.exe'",
-            "SELECT COUNT(*) FROM tool_activity_reminder_rules WHERE exe_name='writer.exe'",
             "SELECT COUNT(*) FROM settings WHERE key='__app_override::writer.exe'",
         ] {
             counts.push(sqlx::query_scalar(query).fetch_one(&mut c).await?);
@@ -71,12 +69,10 @@ fn classification_delete_records() -> Result<(), Error> {
         UPDATE import_batches SET exact_session_count=2,hour_bucket_count=1 WHERE id='test';
         INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES ('STUDIO.EXE','fixture',1);
         INSERT INTO settings(key,value) VALUES ('__app_link::writer.exe','studio.exe');
-        INSERT INTO tool_activity_reminder_rules(target_kind,app_name,exe_name,label_snapshot,limit_ms,message,created_at,updated_at)
-            VALUES ('app','Studio','studio.exe','Studio reminder',60000,'',1,1),('app','Writer','writer.exe','Writer reminder',60000,'',1,1);
     "#,
     )?;
     let before = counts(&db)?;
-    assert_eq!(before, [2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(before, [2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]);
     let mut host = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
@@ -109,9 +105,6 @@ fn classification_delete_records() -> Result<(), Error> {
     })?;
     click(hwnd, "Delete application")?;
     ready(hwnd)?;
-    wait("reminder impact", || {
-        named(hwnd, "Studio reminder ･ studio.exe (#1)")
-    })?;
     assert_eq!(counts(&db)?, before);
     key(hwnd, 13)?;
     wait("Enter selects safe action", || {
@@ -158,7 +151,7 @@ fn classification_delete_records() -> Result<(), Error> {
     wait("deleted", || {
         named(hwnd, "Studio ･ studio.exe").is_none().then_some(())
     })?;
-    assert_eq!(counts(&db)?, [0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1]);
+    assert_eq!(counts(&db)?, [0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1]);
     wait("application removed from classification", || {
         named(hwnd, "Category ･ Studio").is_none().then_some(())
     })?;

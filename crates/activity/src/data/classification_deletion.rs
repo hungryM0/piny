@@ -11,7 +11,7 @@ use crate::domain::{
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeSet;
 
-pub use patina_activity_model::views::deletion::{Impact, Reminder, Target};
+pub use patina_activity_model::views::deletion::{Impact, Target};
 
 type Tx<'a> = Transaction<'a, Sqlite>;
 fn app_matches(raw: &str, key: &str) -> bool {
@@ -20,21 +20,15 @@ fn app_matches(raw: &str, key: &str) -> bool {
 
 async fn app_impact(tx: &mut Tx<'_>, key: &str) -> Result<Impact, String> {
     let key = resolve_app_override_executable(key).ok_or("empty application identity")?;
-    let rows:Vec<(String,String)> = sqlx::query_as(
-        "SELECT exe_name,app_name FROM sessions UNION SELECT exe_name,app_name FROM import_exact_sessions
-         UNION SELECT exe_name,app_name FROM import_time_buckets"
-    ).fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
     let mut members = BTreeSet::from([key.clone()]);
-    let mut names = BTreeSet::new();
-    let mut other_names = BTreeSet::new();
-    for (exe, name) in rows {
-        if app_matches(&exe, &key) {
-            members.insert(exe);
-            names.insert(name.to_ascii_lowercase());
-        } else {
-            other_names.insert(name.to_ascii_lowercase());
-        }
-    }
+    let executables: Vec<String> = sqlx::query_scalar(
+        "SELECT exe_name FROM sessions UNION SELECT exe_name FROM import_exact_sessions
+         UNION SELECT exe_name FROM import_time_buckets",
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    members.extend(executables.into_iter().filter(|exe| app_matches(exe, &key)));
     let keys:Vec<String>=sqlx::query_scalar("SELECT exe_name FROM icon_cache UNION SELECT substr(key,length('__app_override::')+1) FROM settings WHERE key GLOB '__app_override::*'").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
     members.extend(keys.into_iter().filter(|exe| app_matches(exe, &key)));
     let pairs:Vec<(String,String)>=sqlx::query_as("SELECT substr(key,length('__app_link::')+1),value FROM settings WHERE key GLOB '__app_link::*'").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
@@ -42,34 +36,10 @@ async fn app_impact(tx: &mut Tx<'_>, key: &str) -> Result<Impact, String> {
         .into_iter()
         .filter(|(member, parent)| app_matches(member, &key) || app_matches(parent, &key))
         .collect();
-    let rules:Vec<(i64,String,String,Option<String>)>=sqlx::query_as(
-        "SELECT id,label_snapshot,app_name,exe_name FROM tool_activity_reminder_rules WHERE target_kind='app' ORDER BY id"
-    ).fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
-    let reminders = rules
-        .into_iter()
-        .filter_map(|(id, label, name, exe)| {
-            if let Some(exe) = exe.filter(|s| !s.trim().is_empty()) {
-                return app_matches(&exe, &key).then_some(Reminder {
-                    id,
-                    label,
-                    target: exe,
-                    shared: false,
-                });
-            }
-            let lower = name.to_ascii_lowercase();
-            (names.contains(&lower) || app_matches(&name, &key)).then(|| Reminder {
-                id,
-                label,
-                target: name,
-                shared: other_names.contains(&lower),
-            })
-        })
-        .collect();
     Ok(Impact {
         target: Target::App(key),
         members,
         links,
-        reminders,
     })
 }
 
@@ -101,8 +71,7 @@ async fn web_impact(
         }
         let domains:Vec<String>=sqlx::query_scalar(
             "SELECT normalized_domain FROM web_activity_segments UNION SELECT normalized_domain FROM web_favicon_cache
-             UNION SELECT substr(key,length('__web_domain_override::')+1) FROM settings WHERE key GLOB '__web_domain_override::*'
-             UNION SELECT normalized_domain FROM tool_activity_reminder_rules WHERE target_kind='web'"
+             UNION SELECT substr(key,length('__web_domain_override::')+1) FROM settings WHERE key GLOB '__web_domain_override::*'"
         ).fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
         members.extend(
             domains
@@ -122,23 +91,10 @@ async fn web_impact(
             links.insert((key.to_owned(), root));
         }
     }
-    let rows:Vec<(i64,String,String)>=sqlx::query_as("SELECT id,label_snapshot,normalized_domain FROM tool_activity_reminder_rules WHERE target_kind='web' ORDER BY id").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
-    let reminders = rows
-        .into_iter()
-        .filter_map(|(id, label, domain)| {
-            (members.contains(&domain) || (group && domain == owner)).then_some(Reminder {
-                id,
-                label,
-                target: domain,
-                shared: false,
-            })
-        })
-        .collect();
     Ok(Impact {
         target: target.clone(),
         members,
         links,
-        reminders,
     })
 }
 
@@ -268,13 +224,6 @@ pub async fn run(
             }
             _ => delete_web(&mut tx, &plan).await?,
         }
-        for r in plan.reminders.iter().filter(|r| !r.shared) {
-            sqlx::query("DELETE FROM tool_activity_reminder_rules WHERE id=?")
-                .bind(r.id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(plan)
@@ -302,18 +251,12 @@ mod tests {
         let pool = database().await;
         pool.execute("INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration) VALUES ('Editor','root.exe',0,10,10),('Editor','child.exe',10,20,10);
             INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES ('ROOT.EXE','i',1),('child.exe','i',1);
-            INSERT INTO settings(key,value) VALUES ('__app_link::child.exe','root.exe'),('__app_override::root.exe','{}'),('__app_override::child.exe','{}');
-            INSERT INTO tool_activity_reminder_rules(target_kind,app_name,exe_name,label_snapshot,limit_ms,message,created_at,updated_at)
-                VALUES ('app','Editor','root.exe','Dedicated',60000,'',1,1),('app','Editor',NULL,'Shared',60000,'',1,1)").await.unwrap();
+            INSERT INTO settings(key,value) VALUES ('__app_link::child.exe','root.exe'),('__app_override::root.exe','{}'),('__app_override::child.exe','{}')").await.unwrap();
         let target = Target::App("root.exe".into());
         pool.execute("INSERT INTO recorded_app_catalog(app_key,raw_exe_name,display_app_name,last_seen_ms,has_native_records,has_import_exact_records,has_import_bucket_records,computed_revision) VALUES ('root.exe','ROOT.EXE','Editor',10,1,0,0,1);
             INSERT INTO activity_hourly_effective(bucket_start_ms,bucket_end_ms,app_key,raw_exe_name,display_app_name,origin,source_id,effective_duration_ms,computed_revision) VALUES (0,3600000,'root.exe','ROOT.EXE','Editor','native','1',10,1)").await.unwrap();
         let stale = run(&pool, &target, None).await.unwrap();
         assert_eq!(stale.links.len(), 1);
-        assert!(stale
-            .reminders
-            .iter()
-            .any(|r| r.shared && r.label == "Shared"));
         pool.execute(
             "INSERT INTO settings(key,value) VALUES ('__app_link::second.exe','root.exe')",
         )
@@ -345,8 +288,29 @@ mod tests {
                 0
             );
         }
-        for (query,expected) in [("SELECT count(*) FROM sessions WHERE exe_name='child.exe'",1),("SELECT count(*) FROM sessions WHERE exe_name='root.exe'",0),("SELECT count(*) FROM icon_cache",1),("SELECT count(*) FROM settings WHERE key GLOB '__app_link::*'",0),("SELECT count(*) FROM settings WHERE key='__app_override::root.exe'",0),("SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Shared'",1),("SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Dedicated'",0)]{
-            assert_eq!(sqlx::query_scalar::<_,i64>(query).fetch_one(&pool).await.unwrap(),expected);
+        for (query, expected) in [
+            (
+                "SELECT count(*) FROM sessions WHERE exe_name='child.exe'",
+                1,
+            ),
+            ("SELECT count(*) FROM sessions WHERE exe_name='root.exe'", 0),
+            ("SELECT count(*) FROM icon_cache", 1),
+            (
+                "SELECT count(*) FROM settings WHERE key GLOB '__app_link::*'",
+                0,
+            ),
+            (
+                "SELECT count(*) FROM settings WHERE key='__app_override::root.exe'",
+                0,
+            ),
+        ] {
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(query)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                expected
+            );
         }
     }
 
@@ -357,9 +321,7 @@ mod tests {
             ('__web_domain_override::example.com','{}'),('__web_domain_override::docs.example.com','{}');
             INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES ('example.com','i',1),('docs.example.com','i',1),('cache.example.com','i',1);
             INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
-            VALUES ('one','chrome','chrome.exe','example.com','example.com',0,10,10,1,1),('one','chrome','chrome.exe','docs.example.com','docs.example.com',10,20,10,1,1);
-            INSERT INTO tool_activity_reminder_rules(target_kind,normalized_domain,label_snapshot,limit_ms,message,created_at,updated_at)
-            VALUES ('web','docs.example.com','Docs',60000,'',1,1),('web','example.com','Independent',60000,'',1,1)").await.unwrap();
+            VALUES ('one','chrome','chrome.exe','example.com','example.com',0,10,10,1,1),('one','chrome','chrome.exe','docs.example.com','docs.example.com',10,20,10,1,1)").await.unwrap();
         let group = Target::Group("example.com".into());
         let plan = run(&pool, &group, None).await.unwrap();
         assert_eq!(
@@ -367,11 +329,10 @@ mod tests {
             ["cache.example.com", "docs.example.com"]
         );
         let plan = run(&pool, &group, None).await.unwrap();
-        assert_eq!(plan.reminders.len(), 1);
         run(&pool, &group, Some(plan)).await.unwrap();
         let independent = Target::Web("example.com".into());
         let plan = run(&pool, &independent, None).await.unwrap();
-        assert_eq!((plan.links.len(), plan.reminders.len()), (1, 1));
+        assert_eq!(plan.links.len(), 1);
         assert_eq!(
             sqlx::query_scalar::<_, String>("SELECT normalized_domain FROM web_activity_segments")
                 .fetch_one(&pool)
@@ -387,11 +348,7 @@ mod tests {
             1
         );
         run(&pool, &independent, Some(plan)).await.unwrap();
-        for table in [
-            "web_activity_segments",
-            "web_favicon_cache",
-            "tool_activity_reminder_rules",
-        ] {
+        for table in ["web_activity_segments", "web_favicon_cache"] {
             assert_eq!(
                 sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
                     "SELECT count(*) FROM {table}"

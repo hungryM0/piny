@@ -1,7 +1,7 @@
 use crate::domain::settings::WebActivitySettings;
 use crate::domain::web_activity::{
     sanitize_active_tab_payload, sanitize_browser_client_id, BrowserActiveTabPayload,
-    WebActivityChange, WebActivitySegmentInput,
+    WebActivitySegmentInput,
 };
 use crate::engine::tracking::runtime_snapshot::TrackingRuntimeSnapshotState;
 use crate::engine::tracking::title_state::TitleRecordingRuntimeState;
@@ -37,7 +37,7 @@ pub trait WebActivityStore: Send + Sync {
         &'a self,
         input: &'a WebActivitySegmentInput,
         now_ms: i64,
-    ) -> WebActivityStoreFuture<'a, WebActivityChange>;
+    ) -> WebActivityStoreFuture<'a, bool>;
     fn seal_active_segment(&self, now_ms: i64) -> WebActivityStoreFuture<'_, bool>;
 }
 
@@ -60,7 +60,7 @@ pub async fn record_active_tab(
     payload: BrowserActiveTabPayload,
     now_ms: i64,
     generation: u64,
-) -> Result<WebActivityChange, String> {
+) -> Result<bool, String> {
     let WebActivityContext {
         runtime,
         tracking,
@@ -71,13 +71,13 @@ pub async fn record_active_tab(
     let _transition = tracking.transition.lock().await;
     let processed_at = crate::platform::clock::unix_timestamp_millis_i64();
     if now_ms > processed_at || processed_at.saturating_sub(now_ms) > 5_000 {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     }
     if !tracking.accepts_sample(generation) {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     }
     let Some(snapshot) = tracking.snapshot() else {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     };
     let native = snapshot.active_session.as_ref();
     if entry
@@ -87,7 +87,7 @@ pub async fn record_active_tab(
         || !accepts_browser_observation(&snapshot, payload.browser_kind.as_deref(), processed_at)
         || !settings.enabled
     {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     }
     let observed_at = payload.captured_at_ms.unwrap_or(now_ms);
     if observed_at
@@ -97,7 +97,7 @@ pub async fn record_active_tab(
         || observed_at > now_ms
         || now_ms.saturating_sub(observed_at) > 5_000
     {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     }
     let client = sanitize_browser_client_id(payload.browser_client_id.as_deref());
     let Some(mut sanitized) = sanitize_active_tab_payload(payload)? else {
@@ -108,8 +108,7 @@ pub async fn record_active_tab(
         return match native {
             Some(native) => store.seal_source(&client, native.id, observed_at).await,
             None => store.seal_anonymous(observed_at).await,
-        }
-        .map(WebActivityChange::from_transition);
+        };
     };
     if !store
         .load_domain_recording_enabled(&sanitized.normalized_domain)
@@ -119,14 +118,14 @@ pub async fn record_active_tab(
             .await?
     {
         if !tracking.accepts_sample(generation) {
-            return Ok(WebActivityChange::None);
+            return Ok(false);
         }
         let changed = store.record_anonymous(observed_at).await?;
         if let Some(titles) = titles {
             titles.confirm_anonymous_web(snapshot.source_window(), observed_at);
         }
         tracking.anonymize_activity();
-        return Ok(WebActivityChange::from_transition(changed));
+        return Ok(changed);
     }
     let confirmed_page_title = sanitized.title.clone();
     let global_title_enabled = titles.map(|state| state.is_enabled()).unwrap_or(true);
@@ -140,7 +139,7 @@ pub async fn record_active_tab(
     // Power notifications invalidate eligibility synchronously, including while
     // domain policy reads were awaiting SQLite.
     if !tracking.accepts_sample(generation) {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     }
     if let Some(titles) = titles {
         match confirmed_page_title.as_deref() {
@@ -154,7 +153,7 @@ pub async fn record_active_tab(
         }
     }
     let Some(native) = native else {
-        return Ok(WebActivityChange::None);
+        return Ok(false);
     };
     let input = WebActivitySegmentInput::from_sanitized(
         sanitized,

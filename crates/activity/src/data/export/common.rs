@@ -1,7 +1,7 @@
 use crate::data::repositories::classification_settings::load_classification_snapshot;
 use crate::domain::classification::ClassificationSnapshot;
 use chrono::{DateTime, Datelike, Timelike};
-use sqlx::{Pool, Row, Sqlite};
+use sqlx::{Pool, Sqlite};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -103,30 +103,42 @@ pub fn anonymous_field_value(
     row: &AnonymousExportRow,
     classification: &ExportClassification,
 ) -> Option<String> {
+    anonymous_value(field, row, classification).map(|value| value.into_text(false))
+}
+
+fn anonymous_value(
+    field: &str,
+    row: &AnonymousExportRow,
+    classification: &ExportClassification,
+) -> Option<ExportValue> {
+    use ExportValue::{Integer, Minutes, Plain};
+
     let end = row.end_time.unwrap_or(row.observed_until);
     let duration = (end - row.start_time).max(0);
     Some(match field {
-        "record_type" => if row.is_web {
-            "anonymous_web"
-        } else {
-            "anonymous"
-        }
-        .into(),
-        "category_id" | "source_key" => "anonymous".into(),
-        "category" | "source_name" => crate::domain::localization::text(
+        "record_type" => Plain(
+            if row.is_web {
+                "anonymous_web"
+            } else {
+                "anonymous"
+            }
+            .into(),
+        ),
+        "category_id" | "source_key" => Plain("anonymous".into()),
+        "category" | "source_name" => Plain(crate::domain::localization::text(
             crate::domain::localization::Locale::from_tag(Some(classification.language())),
             "native.export.anonymousActivity",
-        ),
-        "category_color" => "#8F98A8".into(),
-        "start_time" => ms_to_datetime_str(row.start_time),
-        "end_time" => ms_to_datetime_str(end),
-        "duration_ms" => duration.to_string(),
-        "duration_minutes" => (duration as f64 / 60_000.0).to_string(),
-        "local_date" => ms_to_local_date(row.start_time),
-        "local_week" => ms_to_local_week(row.start_time),
-        "local_month" => ms_to_local_month(row.start_time),
-        "weekday" => ms_to_local_weekday(row.start_time).to_string(),
-        "start_hour" => ms_to_local_hour(row.start_time).to_string(),
+        )),
+        "category_color" => Plain("#8F98A8".into()),
+        "start_time" => Plain(ms_to_datetime_str(row.start_time)),
+        "end_time" => Plain(ms_to_datetime_str(end)),
+        "duration_ms" => Integer(duration),
+        "duration_minutes" => Minutes(duration),
+        "local_date" => Plain(ms_to_local_date(row.start_time)),
+        "local_week" => Plain(ms_to_local_week(row.start_time)),
+        "local_month" => Plain(ms_to_local_month(row.start_time)),
+        "weekday" => Integer(ms_to_local_weekday(row.start_time)),
+        "start_hour" => Integer(ms_to_local_hour(row.start_time)),
         _ => return None,
     })
 }
@@ -262,41 +274,207 @@ pub fn replace_output_file(temp_path: &Path, output_path: &str) -> Result<(), St
         .map_err(|e| format!("failed to move export into place: {e}"))
 }
 
-#[derive(Clone, Debug)]
+#[derive(sqlx::FromRow)]
 pub(super) struct SessionRow {
-    pub(super) id: i64,
-    pub(super) app_name: String,
-    pub(super) exe_name: String,
-    pub(super) window_title: Option<String>,
-    pub(super) start_time: i64,
-    pub(super) end_time: Option<i64>,
-    pub(super) duration: Option<i64>,
-    pub(super) continuity_group_start_time: i64,
+    id: i64,
+    app_name: String,
+    exe_name: String,
+    window_title: Option<String>,
+    start_time: i64,
+    end_time: Option<i64>,
+    duration: Option<i64>,
+    continuity_group_start_time: i64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(sqlx::FromRow)]
 pub(super) struct WebRow {
-    pub(super) id: i64,
-    pub(super) browser_client_id: String,
-    pub(super) browser_kind: String,
-    pub(super) browser_exe_name: String,
-    pub(super) domain: String,
-    pub(super) normalized_domain: String,
-    pub(super) url: Option<String>,
-    pub(super) title: Option<String>,
-    pub(super) favicon_url: Option<String>,
-    pub(super) start_time: i64,
-    pub(super) end_time: Option<i64>,
-    pub(super) duration: Option<i64>,
-    pub(super) source: String,
-    pub(super) created_at: i64,
-    pub(super) updated_at: i64,
+    id: i64,
+    browser_client_id: String,
+    browser_kind: String,
+    browser_exe_name: String,
+    domain: String,
+    normalized_domain: String,
+    url: Option<String>,
+    title: Option<String>,
+    favicon_url: Option<String>,
+    start_time: i64,
+    end_time: Option<i64>,
+    duration: Option<i64>,
+    source: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+pub(super) enum ExportRow<'a> {
+    Session(&'a SessionRow),
+    Web(&'a WebRow),
+    Anonymous(&'a AnonymousExportRow),
+}
+
+pub(super) enum ExportFieldType {
+    Text,
+    Integer,
+    Minutes,
+}
+
+pub(super) fn field_type(name: &str) -> ExportFieldType {
+    match name {
+        "duration_ms" | "weekday" | "start_hour" | "session_id" | "web_segment_id" => {
+            ExportFieldType::Integer
+        }
+        "duration_minutes" => ExportFieldType::Minutes,
+        _ => ExportFieldType::Text,
+    }
+}
+
+pub(super) enum ExportValue {
+    Text(String),
+    Label(String),
+    Plain(String),
+    Integer(i64),
+    Minutes(i64),
+}
+
+impl ExportValue {
+    pub(super) fn into_text(self, round_minutes: bool) -> String {
+        match self {
+            Self::Text(value) | Self::Label(value) | Self::Plain(value) => value,
+            Self::Integer(value) => value.to_string(),
+            Self::Minutes(value) if round_minutes => format!("{:.3}", value as f64 / 60_000.0),
+            Self::Minutes(value) => (value as f64 / 60_000.0).to_string(),
+        }
+    }
+}
+
+impl ExportRow<'_> {
+    fn timing(&self) -> (i64, Option<i64>, Option<i64>) {
+        match self {
+            Self::Session(row) => (row.start_time, row.end_time, row.duration),
+            Self::Web(row) => (row.start_time, row.end_time, row.duration),
+            Self::Anonymous(row) => (
+                row.start_time,
+                row.end_time,
+                Some(row.end_time.unwrap_or(row.observed_until) - row.start_time),
+            ),
+        }
+    }
+
+    pub(super) fn start_time(&self) -> i64 {
+        self.timing().0
+    }
+
+    pub(super) fn duration(&self) -> Option<i64> {
+        self.timing().2
+    }
+
+    pub(super) fn value(
+        &self,
+        field: &str,
+        classification: &ExportClassification,
+    ) -> Option<ExportValue> {
+        use ExportValue::{Integer, Label, Minutes, Plain, Text};
+
+        if let Self::Anonymous(row) = self {
+            return anonymous_value(field, row, classification);
+        }
+        let (start, end, duration) = self.timing();
+        Some(match field {
+            "category" | "category_id" | "category_color" => {
+                let category = match self {
+                    Self::Session(row) => classification.resolve_session_category(&row.exe_name),
+                    Self::Web(row) => classification.resolve_web_category(&row.normalized_domain),
+                    Self::Anonymous(_) => unreachable!(),
+                };
+                Label(match field {
+                    "category_id" => category.id,
+                    "category_color" => category.color,
+                    _ => category.label,
+                })
+            }
+            "start_time" => Plain(ms_to_datetime_str(start)),
+            "end_time" => Plain(ms_to_datetime_str(end?)),
+            "duration_ms" => Integer(duration?),
+            "duration_minutes" => Minutes(duration?),
+            "local_date" => Plain(ms_to_local_date(start)),
+            "local_week" => Plain(ms_to_local_week(start)),
+            "local_month" => Plain(ms_to_local_month(start)),
+            "weekday" => Integer(ms_to_local_weekday(start)),
+            "start_hour" => Integer(ms_to_local_hour(start)),
+            _ => match self {
+                Self::Session(row) => match field {
+                    "record_type" => Plain("session".into()),
+                    "session_id" => Integer(row.id),
+                    "app_name" | "source_name" => Text(row.app_name.clone()),
+                    "exe_name" => Text(row.exe_name.clone()),
+                    "window_title" => Text(row.window_title.clone()?),
+                    "continuity_group_start_time" => {
+                        Plain(ms_to_datetime_str(row.continuity_group_start_time))
+                    }
+                    "source_key" => Text(row.exe_name.to_ascii_lowercase()),
+                    _ => return None,
+                },
+                Self::Web(row) => match field {
+                    "record_type" => Plain("web".into()),
+                    "web_segment_id" => Integer(row.id),
+                    "domain" | "source_name" => Text(row.domain.clone()),
+                    "normalized_domain" => Text(row.normalized_domain.clone()),
+                    "url" => Text(row.url.clone()?),
+                    "page_title" => Text(row.title.clone()?),
+                    "browser_client_id" => Text(row.browser_client_id.clone()),
+                    "browser_kind" => Text(row.browser_kind.clone()),
+                    "browser_exe_name" => Text(row.browser_exe_name.clone()),
+                    "favicon_url" => Text(row.favicon_url.clone()?),
+                    "web_source" => Text(row.source.clone()),
+                    "created_at" => Plain(ms_to_datetime_str(row.created_at)),
+                    "updated_at" => Plain(ms_to_datetime_str(row.updated_at)),
+                    "source_key" => Text(row.normalized_domain.to_ascii_lowercase()),
+                    _ => return None,
+                },
+                Self::Anonymous(_) => unreachable!(),
+            },
+        })
+    }
+}
+
+pub(super) struct ExportRows {
+    sessions: Vec<SessionRow>,
+    web: Vec<WebRow>,
+    anonymous: Vec<AnonymousExportRow>,
+}
+
+impl ExportRows {
+    pub(super) fn len(&self) -> usize {
+        self.sessions.len() + self.web.len() + self.anonymous.len()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = ExportRow<'_>> {
+        self.sessions
+            .iter()
+            .map(ExportRow::Session)
+            .chain(self.web.iter().map(ExportRow::Web))
+            .chain(self.anonymous.iter().map(ExportRow::Anonymous))
+    }
+}
+
+pub(super) async fn load_rows(
+    pool: &Pool<Sqlite>,
+    filter: ExportTimeFilter,
+) -> Result<ExportRows, String> {
+    Ok(ExportRows {
+        sessions: load_sessions(pool, filter)
+            .await
+            .map_err(|error| format!("failed to read sessions: {error}"))?,
+        web: load_web_activity(pool, filter)
+            .await
+            .map_err(|error| format!("failed to read web activity: {error}"))?,
+        anonymous: load_anonymous_activity(pool, filter).await?,
+    })
 }
 
 pub(super) async fn load_sessions(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
-) -> Result<Vec<SessionRow>, String> {
+) -> Result<Vec<SessionRow>, sqlx::Error> {
     let (clause, params) = build_overlap_where_clause(filter);
     let sql = format!(
         "SELECT id, app_name, exe_name, window_title, start_time, end_time, duration,
@@ -304,34 +482,17 @@ pub(super) async fn load_sessions(
          FROM sessions {} ORDER BY id ASC",
         clause
     );
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = sqlx::query_as(sqlx::AssertSqlSafe(sql));
     for param in params {
         query = query.bind(param);
     }
-    let rows = query
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("failed to read sessions: {e}"))?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| SessionRow {
-            id: row.get("id"),
-            app_name: row.get("app_name"),
-            exe_name: row.get("exe_name"),
-            window_title: row.get("window_title"),
-            start_time: row.get("start_time"),
-            end_time: row.get("end_time"),
-            duration: row.get("duration"),
-            continuity_group_start_time: row.get("continuity_group_start_time"),
-        })
-        .collect())
+    query.fetch_all(pool).await
 }
 
 pub(super) async fn load_web_activity(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
-) -> Result<Vec<WebRow>, String> {
+) -> Result<Vec<WebRow>, sqlx::Error> {
     let (clause, params) = build_overlap_where_clause(filter);
     let sql = format!(
         "SELECT id, browser_client_id, browser_kind, browser_exe_name, domain,
@@ -340,35 +501,11 @@ pub(super) async fn load_web_activity(
          FROM web_activity_segments {} ORDER BY id ASC",
         clause
     );
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = sqlx::query_as(sqlx::AssertSqlSafe(sql));
     for param in params {
         query = query.bind(param);
     }
-    let rows = query
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("failed to read web activity: {e}"))?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| WebRow {
-            id: row.get("id"),
-            browser_client_id: row.get("browser_client_id"),
-            browser_kind: row.get("browser_kind"),
-            browser_exe_name: row.get("browser_exe_name"),
-            domain: row.get("domain"),
-            normalized_domain: row.get("normalized_domain"),
-            url: row.get("url"),
-            title: row.get("title"),
-            favicon_url: row.get("favicon_url"),
-            start_time: row.get("start_time"),
-            end_time: row.get("end_time"),
-            duration: row.get("duration"),
-            source: row.get("source"),
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
-        })
-        .collect())
+    query.fetch_all(pool).await
 }
 
 #[cfg(test)]

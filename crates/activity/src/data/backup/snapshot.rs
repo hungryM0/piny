@@ -106,7 +106,6 @@ struct SnapshotChecksums {
 }
 
 pub(crate) struct ExtractedSnapshot {
-    database_sha256: String,
     work_dir: PathBuf,
     pub(crate) db_path: PathBuf,
     pub(crate) preview: BackupPreview,
@@ -349,21 +348,6 @@ pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), S
         return Err("restored sqlite snapshot did not reach the current schema".to_string());
     }
     read_counts(pool).await?;
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| format!("validate restored associations: {e}"))?;
-    let missing_identity: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tool_reminders r
-        WHERE NOT EXISTS(SELECT 1 FROM tool_reminder_identities i WHERE i.reminder_id=r.id AND length(i.restore_key)>0))")
-        .fetch_one(&mut *tx).await.map_err(|e| format!("verify restored reminder identities: {e}"))?;
-    if missing_identity {
-        return Err("restored timed reminder is missing its identity".into());
-    }
-    crate::data::repositories::app_links::validate_in_tx(&mut tx).await?;
-    crate::data::repositories::web_links::migrate_legacy_web_grouping(&mut tx).await?;
-    tx.commit()
-        .await
-        .map_err(|e| format!("finish restored association validation: {e}"))?;
     Ok(())
 }
 
@@ -397,10 +381,6 @@ fn preview_from_manifest(manifest: &SnapshotManifest, supported: bool) -> Backup
         setting_count: manifest.counts.settings,
         icon_cache_count: manifest.counts.icon_cache + manifest.counts.web_favicon_cache,
         web_activity_segment_count: manifest.counts.web_activity_segments,
-        tool_reminder_count: manifest.counts.tool_reminders,
-        tool_pomodoro_run_count: manifest.counts.tool_pomodoro_runs,
-        tool_daily_stats_count: manifest.counts.tool_daily_stats,
-        tool_activity_reminder_rule_count: manifest.counts.tool_activity_reminder_rules,
     }
 }
 
@@ -842,7 +822,6 @@ pub(super) async fn extract_snapshot_archive(
         let supported = verify_extracted_database(&db_path, &manifest, full_check).await?;
         let preview = preview_from_manifest(&manifest, supported);
         Ok(ExtractedSnapshot {
-            database_sha256: digest,
             work_dir: work_dir.clone(),
             db_path: db_path.clone(),
             preview,

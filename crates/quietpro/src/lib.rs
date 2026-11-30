@@ -47,7 +47,7 @@ pub use typography::init_fonts;
 
 pub use gpui_kit::assets::IconName as Icon;
 
-gpui_kit::assets::icon_assets!(pub QuietProAssets, [Globe, House, HousePlug, AlarmClock, Play, Pause, Square, Bell, BellRing, ToolCase, Store, ToggleLeft, ToggleRight, Tags, TagPlus, ZoomIn, Expand, Settings, Settings2, Info, AppWindow, PencilLine, Palette, Type, EyeOff, ListX, ListPlus, Captions, CaptionsOff, Pipette, Search, Funnel, Check, Sparkles, ChartSpline, Clock, CalendarClock, Menu, Layers, Maximize2, Minimize2, Minus, Plus, TrendingUp, TrendingDown, Monitor, Pin, SquareArrowOutUpRight, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MousePointerClick, Server, Database, Dices, Eye, RefreshCw, FolderDown, FolderOpen, FolderPen, Trash, RotateCcw, FileText, MessageSquare, Rose]);
+gpui_kit::assets::icon_assets!(pub QuietProAssets, [Globe, House, HousePlug, ToggleLeft, ToggleRight, Tags, TagPlus, ZoomIn, Expand, Settings, Settings2, Info, AppWindow, PencilLine, Palette, Type, EyeOff, ListX, ListPlus, Captions, CaptionsOff, Pipette, Search, Funnel, Check, Sparkles, ChartSpline, Clock, CalendarClock, Menu, Layers, Maximize2, Minimize2, Minus, Plus, TrendingUp, TrendingDown, Monitor, Pin, SquareArrowOutUpRight, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MousePointerClick, Server, Database, Dices, Eye, RefreshCw, FolderDown, FolderOpen, FolderPen, Trash, RotateCcw, FileText, MessageSquare, Rose]);
 
 pub fn glyph(icon: Icon, color: Rgba) -> gpui_kit::Svg {
     gpui_kit::svg()

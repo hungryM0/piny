@@ -2,7 +2,6 @@ mod caption;
 pub(crate) mod eyedropper;
 pub(crate) mod main;
 pub(crate) mod mini;
-pub(crate) mod notice;
 pub(crate) mod placement;
 
 use crate::{windows::main::MainWindow, windows::mini::Mini};
@@ -17,69 +16,9 @@ use std::rc::Rc;
 pub(crate) struct AppWindows {
     main: Option<(AnyWindowHandle, WeakEntity<MainWindow>)>,
     mini: Option<(AnyWindowHandle, WeakEntity<Mini>)>,
-    notice: Option<(
-        AnyWindowHandle,
-        WeakEntity<crate::windows::notice::ToolNotice>,
-    )>,
 }
 
 impl AppWindows {
-    pub(crate) fn refresh_tools(&self, cx: &mut App) {
-        if let Some((_, view)) = &self.main {
-            let _ = view.update(cx, |w, cx| w.refresh_tools(cx));
-        }
-    }
-    pub(crate) async fn show_dialog(
-        &mut self,
-        client: &Rc<crate::client::Client>,
-        cx: &AsyncApp,
-    ) -> bool {
-        if self
-            .main
-            .as_ref()
-            .is_none_or(|(_, v)| cx.update(|_| v.upgrade().is_none()))
-        {
-            self.open_main(client, MainTarget::Resume, cx).await;
-        }
-        if let Some((w, v)) = &self.main {
-            return cx.update(|cx| {
-                w.update(cx, |_, win, cx| {
-                    v.update(cx, |v, cx| v.show_notice(win, cx))
-                })
-                .is_ok()
-            });
-        }
-        false
-    }
-    pub(crate) fn refresh_notices(&self, cx: &mut App) {
-        if let Some((_, n)) = &self.notice {
-            let _ = n.update(cx, |n, cx| n.refresh(cx));
-        }
-        if let Some((_, v)) = &self.main {
-            let _ = v.update(cx, |v, cx| v.refresh_notice(cx));
-        }
-    }
-    pub(crate) async fn show_notice(
-        &mut self,
-        client: &Rc<crate::client::Client>,
-        cx: &AsyncApp,
-    ) -> bool {
-        if let Some((_, view)) = &self.notice
-            && cx.update(|cx| view.update(cx, |notice, cx| notice.refresh(cx)).is_ok())
-        {
-            return true;
-        }
-        if attach_graphics(cx).await {
-            self.notice = cx.update(|cx| {
-                crate::windows::notice::ToolNotice::open(client.clone(), cx)
-                    .map_err(|e| eprintln!("Open tool notification: {e}"))
-                    .ok()
-            });
-        }
-        self.notice
-            .as_ref()
-            .is_some_and(|(_, v)| cx.update(|_| v.upgrade().is_some()))
-    }
     pub(crate) async fn open_mini(
         &mut self,
         focus: bool,

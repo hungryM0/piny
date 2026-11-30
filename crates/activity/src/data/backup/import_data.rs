@@ -248,10 +248,8 @@ mod tests {
     use super::{load_external_import_backup_from_pool, merge_external_import_backup_in_tx};
     use crate::data::backup::merge::merge_backup_records_in_tx;
     use crate::data::schema::{
-        ACTIVITY_REMINDER_RULES_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL,
-        IMPORT_DATA_ISOLATION_SCHEMA_SQL, IMPORT_DATA_SCHEMA_SQL,
-        SOFTWARE_REMINDER_RULES_SCHEMA_SQL, TOOLS_TABLES_SCHEMA_SQL, WEB_ACTIVITY_SCHEMA_SQL,
-        WEB_FAVICON_CACHE_SCHEMA_SQL,
+        CURRENT_BASELINE_SCHEMA_SQL, IMPORT_DATA_ISOLATION_SCHEMA_SQL, IMPORT_DATA_SCHEMA_SQL,
+        WEB_ACTIVITY_SCHEMA_SQL, WEB_FAVICON_CACHE_SCHEMA_SQL,
     };
     use crate::domain::backup::{BackupRecords, BackupSession};
     use sqlx::{Executor, Pool, Row, Sqlite};
@@ -259,28 +257,6 @@ mod tests {
     async fn setup_pool() -> Pool<Sqlite> {
         let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
         pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(TOOLS_TABLES_SCHEMA_SQL).await.unwrap();
-        pool.execute(SOFTWARE_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(ACTIVITY_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_EXTENSION_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_ENABLED_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::REMINDER_RECURRENCE_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::REMINDER_IDENTITY_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_UNIQUE_TARGET_SQL)
-            .await
-            .unwrap();
         pool.execute(WEB_ACTIVITY_SCHEMA_SQL).await.unwrap();
         pool.execute(WEB_FAVICON_CACHE_SCHEMA_SQL).await.unwrap();
         pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
@@ -341,7 +317,6 @@ mod tests {
 
     fn payload_with_native_session(exe_name: &str) -> BackupRecords {
         BackupRecords {
-            free_focus_tasks: vec![],
             sessions: vec![BackupSession {
                 id: 100,
                 app_name: "Backup Native".to_string(),
@@ -357,9 +332,6 @@ mod tests {
             icon_cache: Vec::new(),
             web_activity_segments: Vec::new(),
             web_favicon_cache: Vec::new(),
-            tool_reminders: Vec::new(),
-            tool_pomodoro_runs: Vec::new(),
-            tool_daily_stats: Vec::new(),
         }
     }
 

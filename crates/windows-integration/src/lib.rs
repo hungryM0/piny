@@ -18,7 +18,6 @@ pub mod windows {
     #[cfg(feature = "sampling")]
     pub mod native_probe;
     #[cfg(feature = "sampling")]
-    pub mod notification_sound;
     #[cfg(feature = "sampling")]
     pub mod packaged_app;
     #[cfg(feature = "sampling")]

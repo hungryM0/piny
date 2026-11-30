@@ -31,9 +31,6 @@ pub(crate) async fn delete_sessions_before_in_pool(
     .fetch_all(&mut *tx)
     .await
     .map_err(cache_error)?;
-    let named = icon_retention::named_reminder_apps(&mut tx)
-        .await
-        .map_err(cache_error)?;
     sqlx::query(
         "DELETE FROM session_title_samples WHERE session_id IN (SELECT id FROM sessions WHERE start_time < ?)",
     )
@@ -74,7 +71,7 @@ pub(crate) async fn delete_sessions_before_in_pool(
         .map_err(|error| {
             SqliteOperationError::from_sqlx("delete historical web activity", error)
         })?;
-    icon_retention::prune_apps(&mut tx, &apps, &named)
+    icon_retention::prune_apps(&mut tx, &apps)
         .await
         .map_err(cache_error)?;
     icon_retention::prune_domains(&mut tx, &domains)
@@ -146,9 +143,6 @@ pub(crate) async fn delete_sessions_by_exe_names_in_pool(
         .map_err(|error| SqliteOperationError::from_sqlx("start app record deletion", error))?;
 
     let affected = apps_in_deletion(&mut tx, exe_names, None).await?;
-    let named = icon_retention::named_reminder_apps(&mut tx)
-        .await
-        .map_err(cache_error)?;
     let title_query = format!(
         "DELETE FROM session_title_samples
          WHERE session_id IN (SELECT id FROM sessions WHERE exe_name IN ({placeholders}))"
@@ -183,7 +177,7 @@ pub(crate) async fn delete_sessions_by_exe_names_in_pool(
             .map_err(|error| SqliteOperationError::from_sqlx(operation, error))?;
     }
 
-    icon_retention::prune_apps(&mut tx, &affected, &named)
+    icon_retention::prune_apps(&mut tx, &affected)
         .await
         .map_err(cache_error)?;
 

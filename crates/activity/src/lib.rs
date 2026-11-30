@@ -6,7 +6,7 @@
 mod data;
 use patina_activity_model as domain;
 mod recording;
-use recording::{analysis, desktop, history, recent, today, tools};
+use recording::{analysis, desktop, history, recent, today};
 #[allow(
     dead_code,
     reason = "shared engine diagnostics are available to diagnostics"
@@ -32,10 +32,6 @@ pub use color::icon_png_from_bgra;
 pub use data::export::common::{ALL_EXPORT_FIELDS, DEFAULT_EXPORT_FIELDS};
 pub use data::export::write::ExportDataRequest;
 pub use desktop::{open_database, CurrentActivity, Recorder, RecordingControl, RecordingSignals};
-pub use domain::tool_notifications::{
-    Delivery as NoticeDelivery, Preferences as NoticePreferences,
-    PreferencesPatch as NoticePreferencesPatch, Sound as NoticeSound,
-};
 use patina_activity_model::color;
 pub use patina_storage::location::{adopt_existing_database, adopted_tauri_database};
 pub use recent::Recent;
@@ -45,7 +41,6 @@ pub use recording::{
     classification::Classification, error::ActivityError, maintenance::ActivityMaintenance,
     preferences::Preferences, queries::ActivityQueries,
 };
-pub use tools::{FocusTasks, NativeToolData, ReminderTasks, Shortcut, TaskKind, ToolTarget};
 
 pub use today::{AppEdit, AppUsage, CategoryUsage, DaySummary};
 

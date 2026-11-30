@@ -25,6 +25,8 @@ tmp/
 # Agent and System Files
 .agents/
 skills-lock.json
+/docs/archive/
+/docs/working/
 timetracker.db
 timetracker.db-shm
 timetracker.db-wal

@@ -226,7 +226,6 @@ impl Storage {
                         "History",
                         "Data",
                         "Classification",
-                        "Tools",
                         "Settings",
                         "About",
                         "",

@@ -200,18 +200,6 @@ impl Driver {
     }
 
     fn route(&mut self, round: usize, cold: bool, mode: &str) -> Result<(), Error> {
-        if mode == "tools" {
-            self.visit(round, "Tools", "Reminder", false, Some("Tools"))?;
-            self.ready(UIA_NamePropertyId, "Focus")?;
-            self.visit(round, "Reminder", "Create", false, None)?;
-            self.visit(round, "Plugin home", "Focus", false, None)?;
-            self.visit(round, "Focus", "New focus session", false, None)?;
-            self.visit(round, "Today", "today-ranking-count", true, Some("Today"))?;
-            self.visit(round, "Tools", "New focus session", false, Some("Tools"))?;
-            self.visit(round, "Plugin home", "Reminder", false, None)?;
-            self.visit(round, "Today", "today-ranking-count", true, Some("Today"))?;
-            return self.event("round", json!(round));
-        }
         if mode == "churn" {
             return churn::visit_catalog(self);
         }
@@ -243,7 +231,6 @@ impl Driver {
             ("Classification", "Apps", false, true),
             ("Apps", "Edit app name", false, false),
             ("Web", "Search websites", false, false),
-            ("Tools", "Reminder", false, true),
             ("Settings", "+ Activity hold time", false, true),
             ("About", "Not checked", false, true),
             ("Today", rank_marker, false, true),
@@ -328,7 +315,6 @@ fn foreground_pages() -> Result<(), Error> {
     if !matches!(
         mode.as_str(),
         "" | "smoke"
-            | "tools"
             | "data"
             | "data-catalog"
             | "cancel"
@@ -351,7 +337,6 @@ fn foreground_pages() -> Result<(), Error> {
     let quick = matches!(
         mode.as_str(),
         "smoke"
-            | "tools"
             | "data"
             | "data-catalog"
             | "cancel"
@@ -464,7 +449,6 @@ fn foreground_pages() -> Result<(), Error> {
             "History",
             "Data",
             "Classification",
-            "Tools",
             "Settings",
             "About",
         ] {
@@ -499,7 +483,7 @@ fn foreground_pages() -> Result<(), Error> {
     }
     let count = if soak || matches!(mode.as_str(), "dense" | "dense-frames" | "detail" | "churn") {
         0
-    } else if quick && !matches!(mode.as_str(), "data" | "data-catalog" | "tools") {
+    } else if quick && !matches!(mode.as_str(), "data" | "data-catalog") {
         2
     } else {
         8

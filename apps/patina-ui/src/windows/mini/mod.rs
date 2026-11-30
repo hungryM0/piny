@@ -304,13 +304,7 @@ impl Mini {
                     .items_center()
                     .child(quietpro::glyph(Icon::AppWindow, self.tone.color(colors)).size(px(16.))),
             )
-            .child(
-                quietpro::icon_actions()
-                    .children(self.client.shortcut_buttons(colors))
-                    .child(pin)
-                    .child(main)
-                    .child(close),
-            )
+            .child(quietpro::icon_actions().child(pin).child(main).child(close))
     }
 
     pub fn recording_changed(&mut self, cx: &mut Context<Self>) {

@@ -2,11 +2,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum MainSection {
     #[default]
+    #[serde(alias = "Tools")]
     Today,
     History,
     Data,
     Classification,
-    Tools,
     Settings,
     About,
 }

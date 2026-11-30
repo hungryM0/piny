@@ -8,7 +8,7 @@ Quiet Pro 定义 Patina 桌面的视觉与交互契约。[共享控件](../crate
 
 ## 桌面工作面
 
-今日、历史、数据、分类、工具、设置与关于是主窗口的工作面；Mini、更新和备份恢复支持持续使用。
+主窗口包含今日、历史、数据、分类、设置与关于。Mini、更新和备份恢复支持持续使用。
 
 ## 核心设计原则
 
@@ -141,7 +141,7 @@ Quiet Pro 不鼓励“这个页面再发明一个更顺眼的新档位”。
 
 ### 样式事实要有清楚 owner
 
-[配色预设](../crates/quietpro/src/theme/presets.json)保存明暗配色和默认对比度。[QuietPro 调色板](../crates/quietpro/src/theme.rs)派生界面颜色，主窗口、Mini 与工具通知消费相同的主题。
+[配色预设](../crates/quietpro/src/theme/presets.json)保存明暗配色和默认对比度。[QuietPro 调色板](../crates/quietpro/src/theme.rs)派生主窗口和 Mini 共用的界面颜色。
 
 #### 主题与颜色派生
 
@@ -253,7 +253,7 @@ Quiet Pro 不鼓励“这个页面再发明一个更顺眼的新档位”。
 - 替代标题
 - 没有语义必要的“彩色点缀”
 
-各窗口遵循相同的状态语义。Mini 的布局和动作由[窗口实现](../apps/patina-ui/src/windows/mini/mod.rs)维护，打开工具和保留设置草稿的交互由[原生用例](../apps/patina/tests/pages/tools.rs)验证。
+各窗口遵循相同的状态语义。Mini 的布局和动作由[窗口实现](../apps/patina-ui/src/windows/mini/mod.rs)维护。
 
 ### 共享组件的归属
 

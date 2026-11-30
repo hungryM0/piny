@@ -260,16 +260,6 @@ fn only_reachable_focused_positive_tests_cover_each_risk() {
     assert!(
         !evaluate(
             &[
-                change("apps/patina-ui/src/windows/notice.rs"),
-                change(resident)
-            ],
-            &graph
-        )
-        .is_empty()
-    );
-    assert!(
-        !evaluate(
-            &[
                 change("apps/patina-ui/src/features/data/trend.rs"),
                 change(resident)
             ],

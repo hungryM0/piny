@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[build-dependencies]
+patina-i18n-codegen = { path = "codegen" }
+
 [dependencies]
 icu_locale = "2"
 icu_plurals = "2"

@@ -1,7 +1,12 @@
-mod generated;
-#[rustfmt::skip]
-pub mod messages;
-mod generated_data;
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+}
+mod generated_data {
+    include!(concat!(env!("OUT_DIR"), "/generated_data.rs"));
+}
+pub mod messages {
+    include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+}
 pub use generated::Locale;
 
 use icu_locale::Locale as IcuLocale;
@@ -187,18 +192,6 @@ mod tests {
         let locale = Locale::from_tag(Some("es"));
         assert_eq!(locale.tag(), "es");
         assert_eq!(text(locale, "native.tray.quit"), "Salir de Patina");
-        assert_eq!(
-            format_text(
-                locale,
-                "native.tools.activityReminderDefaultBody",
-                &[
-                    ("targetName", "Patina".into()),
-                    ("usageMinutes", "1".into()),
-                    ("limitMinutes", "1".into())
-                ]
-            ),
-            "Patina ha estado activo durante 1 minuto, alcanzando el límite diario de 1 minuto"
-        );
         for (count, category) in [
             (0, "other"),
             (1, "one"),
@@ -220,25 +213,25 @@ mod tests {
     }
 
     #[test]
-    fn russian_production_messages_preserve_cardinals_and_user_names() {
+    fn russian_production_messages_preserve_cardinals() {
         let locale = Locale::from_tag(Some("ru-RU"));
         assert_eq!(locale.tag(), "ru-RU");
         assert_eq!(text(locale, "native.tray.quit"), "Выйти из Patina");
-        for (count, noun, minute) in [
-            (0, "записей", "минут"),
-            (1, "запись", "минута"),
-            (2, "записи", "минуты"),
-            (4, "записи", "минуты"),
-            (5, "записей", "минут"),
-            (11, "записей", "минут"),
-            (12, "записей", "минут"),
-            (14, "записей", "минут"),
-            (21, "запись", "минута"),
-            (22, "записи", "минуты"),
-            (25, "записей", "минут"),
-            (101, "запись", "минута"),
-            (111, "записей", "минут"),
-            (1_000_000, "записей", "минут"),
+        for (count, noun) in [
+            (0, "записей"),
+            (1, "запись"),
+            (2, "записи"),
+            (4, "записи"),
+            (5, "записей"),
+            (11, "записей"),
+            (12, "записей"),
+            (14, "записей"),
+            (21, "запись"),
+            (22, "записи"),
+            (25, "записей"),
+            (101, "запись"),
+            (111, "записей"),
+            (1_000_000, "записей"),
         ] {
             assert_eq!(
                 format_text(
@@ -247,20 +240,6 @@ mod tests {
                     &[("count", count.to_string())]
                 ),
                 format!("{count} {noun}")
-            );
-            assert_eq!(
-                format_text(
-                    locale,
-                    "native.tools.activityReminderDefaultBody",
-                    &[
-                        ("targetName", "Code / 文档".into()),
-                        ("usageMinutes", count.to_string()),
-                        ("limitMinutes", count.to_string()),
-                    ]
-                ),
-                format!(
-                    "Активность «Code / 文档» за сегодня: {count} {minute}. Достигнут дневной лимит: {count} {minute}."
-                )
             );
         }
         assert_eq!(

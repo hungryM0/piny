@@ -6,7 +6,6 @@ use crate::features::{
     page_controls::logo,
     settings::{PreferencesRead, Settings},
     today::{Today, TodaySnapshot},
-    tools::Tools,
 };
 
 use gpui_kit::{prelude::*, *};
@@ -26,7 +25,6 @@ pub(crate) fn page_width(viewport_width: Pixels) -> Pixels {
 
 enum Page {
     Opening(Section),
-    Tools(Entity<Tools>),
     About(Entity<About>),
     Settings(Entity<Settings>),
     Classification(Entity<crate::features::classification::Classification>),
@@ -38,7 +36,6 @@ impl Page {
     fn section(&self) -> Section {
         match self {
             Self::Opening(section) => *section,
-            Self::Tools(_) => Section::Tools,
             Self::Classification(_) => Section::Classification,
             Self::Settings(_) => Section::Settings,
             Self::About(_) => Section::About,
@@ -63,8 +60,6 @@ struct PendingNavigation {
 }
 pub(crate) struct MainWindow {
     save_toast: Option<save_toast::SaveToast>,
-    notice: Option<Entity<crate::windows::notice::ToolNotice>>,
-    tool_target: Option<patina_activity_model::ToolTarget>,
     pending: Option<PendingNavigation>,
     page_subscription: Option<Subscription>,
     edit_observer: Option<Subscription>,
@@ -82,50 +77,13 @@ pub(crate) struct MainWindow {
 }
 
 impl MainWindow {
-    pub fn refresh_tools(&self, cx: &mut App) {
-        match (&self.opening_page, &self.page) {
-            (Some((Page::Tools(tools), _)), _) | (_, Page::Tools(tools)) => {
-                tools.update(cx, |t, cx| t.background_refresh(cx));
-            }
-            _ => (),
-        }
-    }
-    pub fn show_notice(&mut self, win: &Window, cx: &mut Context<Self>) {
-        if let Some(n) = &self.notice {
-            n.update(cx, |n, cx| n.refresh(cx));
-        } else {
-            self.notice = Some(cx.new(|cx| {
-                crate::windows::notice::ToolNotice::embedded(self.client.clone(), win, cx)
-            }));
-        }
-        cx.notify();
-    }
-    pub fn refresh_notice(&self, cx: &mut App) {
-        if let Some(n) = &self.notice {
-            n.update(cx, |n, cx| n.refresh(cx));
-        }
-    }
     pub(crate) fn reopen(&mut self, target: MainTarget, win: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.page, Page::Opening(_)) {
             win.activate_window();
         }
         match target {
             MainTarget::Resume => {}
-            MainTarget::Today => {
-                self.tool_target = None;
-                self.select(Section::Today, win, cx);
-            }
-            MainTarget::Tool(tool) => {
-                self.tool_target = Some(tool);
-                if matches!(self.opening_page, Some((Page::Tools(_), _))) {
-                    self.cancel_opening_page(cx);
-                }
-                if self.page.section() == Section::Tools {
-                    self.switch(Section::Tools, win, cx);
-                } else {
-                    self.select(Section::Tools, win, cx);
-                }
-            }
+            MainTarget::Today => self.select(Section::Today, win, cx),
         }
     }
     fn dirty(&self, cx: &App) -> bool {
@@ -167,7 +125,6 @@ impl MainWindow {
     }
     fn keep_editing(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         if let Some(prompt) = self.pending.take() {
-            self.tool_target = None;
             if let Some(previous) = prompt.previous_focus {
                 win.focus(&previous, cx);
             }
@@ -301,12 +258,6 @@ impl MainWindow {
     }
     fn switch(&mut self, section: Section, win: &mut Window, cx: &mut Context<Self>) {
         match section {
-            Section::Tools => {
-                self.cancel_opening_page(cx);
-                let view =
-                    cx.new(|cx| Tools::new(self.client.clone(), self.tool_target.take(), cx));
-                self.open_when_ready(view, Tools::ready_to_present, Page::Tools, win, cx);
-            }
             Section::About => {
                 self.cancel_opening_page(cx);
                 let view =
@@ -374,7 +325,6 @@ impl MainWindow {
             Page::History(v) => v.update(cx, |v, cx| v.refresh(cx)),
             Page::Data(v) => v.update(cx, |v, cx| v.refresh(cx)),
             Page::About(_) => (),
-            Page::Tools(_) => (),
             Page::Settings(_) => (),
             Page::Classification(_) => (),
         }
@@ -391,10 +341,9 @@ impl MainWindow {
         client: Rc<crate::client::Client>,
         target: MainTarget,
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
-        let (section, tool_target) = match target {
-            MainTarget::Resume => (client.navigation.get().section, None),
-            MainTarget::Today => (Section::Today, None),
-            MainTarget::Tool(tool) => (Section::Tools, Some(tool)),
+        let section = match target {
+            MainTarget::Resume => client.navigation.get().section,
+            MainTarget::Today => Section::Today,
         };
         let options = WindowOptions {
             show: section == Section::Today,
@@ -434,8 +383,6 @@ impl MainWindow {
                 edit_observer: None,
                 feedback_subscription: None,
                 had_unsaved_changes: false,
-                tool_target,
-                notice: None,
                 save_toast: None,
                 client,
             });
@@ -465,7 +412,6 @@ impl Render for MainWindow {
         };
         let caption_button =
             |id, key, icon| super::caption::Caption::Main.button(id, label(key), icon, colors);
-        let shortcuts = self.client.shortcut_buttons(colors);
         let titlebar = div()
             .relative()
             .h(px(super::caption::MAIN_TITLEBAR_HEIGHT))
@@ -488,16 +434,6 @@ impl Render for MainWindow {
             )
             .child(
                 quietpro::icon_actions()
-                    .when(!shortcuts.is_empty(), |actions| {
-                        actions.children(shortcuts).child(
-                            quietpro::vertical_divider(colors)
-                                .id("titlebar-shortcut-divider")
-                                .role(Role::Splitter)
-                                .aria_orientation(Orientation::Vertical)
-                                .h(px(24.))
-                                .mx(px(4.)),
-                        )
-                    })
                     .child(
                         caption_button("mini", "miniWindow.open", Icon::AppWindow).on_click(
                             move |_, _, _| {
@@ -563,7 +499,6 @@ impl Render for MainWindow {
                     (Section::History, "history.title", Icon::Clock),
                     (Section::Data, "data.title", Icon::ChartSpline),
                     (Section::Classification, "mapping.title", Icon::Sparkles),
-                    (Section::Tools, "tools.title", Icon::ToolCase),
                     (Section::Settings, "settings.title", Icon::Settings2),
                     (Section::About, "about.title", Icon::Info),
                 ]
@@ -652,7 +587,6 @@ impl Render for MainWindow {
                         Page::About(v) => v.clone().into_any_element(),
                         Page::Settings(v) => v.clone().into_any_element(),
                         Page::Classification(v) => v.clone().into_any_element(),
-                        Page::Tools(v) => v.clone().into_any_element(),
                     })),
             );
         if let Some(prompt) = &self.pending {
@@ -686,8 +620,6 @@ impl Render for MainWindow {
                 cx,
             ));
         }
-        shell
-            .children(self.render_save_toast(colors, cx))
-            .children(self.notice.clone())
+        shell.children(self.render_save_toast(colors, cx))
     }
 }

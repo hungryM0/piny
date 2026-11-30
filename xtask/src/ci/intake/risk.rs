@@ -29,11 +29,6 @@ const AREAS: &[(&str, &str, &str)] = &[
         r"^(?:crates/(?:activity|storage)/(?:src/.*export|tests/contracts/storage)|apps/patina(?:-ui)?/tests/pages/storage)",
     ),
     (
-        "tool alerts",
-        r"^(?:apps/patina/src/tool_events\.rs|apps/patina-ui/src/(?:features/tools/|windows/notice\.rs))",
-        r"^(?:apps/patina(?:-ui)?/tests/pages/tools\.rs|crates/plugin-host/.*(?:alerts|notification))",
-    ),
-    (
         "data read model",
         r"^(?:crates/activity/src/data/activity_read_model|apps/patina-ui/src/features/data|crates/storage/src/.*activity_read_model)",
         r"^(?:crates/(?:activity|storage)/(?:src/.*activity_read_model|tests/contracts\.rs)|apps/patina(?:-ui)?/tests/pages/(?:data_range|trend_chart))",

@@ -3,8 +3,6 @@
   "mapping.mergeWebDomain": {"$type":"message","body":{"$op":"concat","parts":["合并到 ",{"$op":"arg","name":"domain"}]}},
   "mapping.deletionMembers": "删除范围",
   "mapping.deletionLinks": "将移除的关联或独立显示规则",
-  "mapping.deletionReminders": "将删除的提醒",
-  "mapping.deletionSharedReminders": "其他应用共用，将保留的提醒",
   "mapping.deletionPendingChanges": "请先保存或取消分类更改",
   "mapping.objectDeleted": "已删除所选对象",
   "mapping.webLinks": "自动分组",

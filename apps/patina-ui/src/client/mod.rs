@@ -1,7 +1,6 @@
 mod requests;
 use patina_desktop_protocol::{
-    FromWindow, MainNavigation, MainTarget, Target, ToWindow, WindowRequest, handshake,
-    read_messages, writer,
+    FromWindow, MainNavigation, Target, ToWindow, WindowRequest, handshake, read_messages, writer,
 };
 
 use crate::windows::AppWindows;
@@ -33,9 +32,6 @@ impl Drop for PendingRequest {
 
 pub(crate) struct Client {
     pub(crate) navigation: Cell<MainNavigation>,
-    shortcuts: RefCell<Vec<patina_activity_model::Shortcut>>,
-    shortcut_revision: Cell<u64>,
-    clock: RefCell<Option<gpui_kit::Task<()>>>,
     pub(crate) locale: Cell<Locale>,
     pub(crate) activity_revision: Cell<u64>,
     pub(crate) theme: Cell<patina_activity_model::Theme>,
@@ -60,9 +56,6 @@ impl Client {
     ) -> Self {
         Self {
             navigation: Cell::default(),
-            shortcuts: Default::default(),
-            shortcut_revision: Cell::new(0),
-            clock: Default::default(),
             locale: Cell::new(locale),
             activity_revision: Cell::new(0),
             theme: Cell::new(theme),
@@ -89,111 +82,6 @@ impl Client {
         }
     }
 
-    fn refresh_shortcuts(self: &Rc<Self>, cx: &mut gpui_kit::App) {
-        let revision = self.shortcut_revision.get().wrapping_add(1);
-        self.shortcut_revision.set(revision);
-        let request = self.tool(patina_desktop_protocol::tools::call::shortcuts());
-        let client = self.clone();
-        cx.spawn(async move |cx| {
-            if let Ok(shortcuts) = request.await
-                && client.shortcut_revision.get() == revision
-            {
-                client.shortcuts.replace(shortcuts);
-                cx.update(|cx| {
-                    client.start_clock(cx);
-                    cx.refresh_windows();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn start_clock(self: &Rc<Self>, cx: &mut gpui_kit::App) {
-        self.clock.borrow_mut().take();
-        if self.shortcuts.borrow().is_empty() {
-            return;
-        }
-        let weak = Rc::downgrade(self);
-        *self.clock.borrow_mut() = Some(cx.spawn(async move |cx| {
-            loop {
-                let Some(client) = weak.upgrade() else { break };
-                let interval = if client
-                    .shortcuts
-                    .borrow()
-                    .iter()
-                    .any(|s| s.target.is_focus())
-                {
-                    1000
-                } else {
-                    60000
-                };
-                drop(client);
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(interval))
-                    .await;
-                cx.update(|cx| cx.refresh_windows());
-            }
-        }));
-    }
-
-    pub fn shortcut_buttons(
-        self: &Rc<Self>,
-        colors: quietpro::Palette,
-    ) -> Vec<gpui_kit::AnyElement> {
-        use gpui_kit::{prelude::*, *};
-        use quietpro::{Icon, IconControl};
-        let now = patina_desktop_protocol::tools::now_ms();
-        self.shortcuts
-            .borrow()
-            .iter()
-            .filter_map(|s| {
-                let target = s.target;
-                let (id, key, icon, time) = if target.is_focus() {
-                    let seconds = (if s.counting_up {
-                        now.saturating_sub(s.at)
-                    } else {
-                        s.at.saturating_sub(now)
-                    })
-                    .max(0)
-                        / 1000;
-                    (
-                        "status-focus",
-                        "tools.pomodoroTitle",
-                        Icon::AlarmClock,
-                        format!("{:02}:{:02}", seconds / 60, seconds % 60),
-                    )
-                } else {
-                    if !(0..=86_400_000).contains(&s.at.saturating_sub(now)) {
-                        return None;
-                    }
-                    let due = chrono::DateTime::from_timestamp_millis(s.at)?
-                        .with_timezone(&chrono::Local);
-                    (
-                        "status-reminder",
-                        "tools.remindersTitle",
-                        Icon::BellRing,
-                        due.format("%H:%M").to_string(),
-                    )
-                };
-                let client = self.clone();
-                let kind = patina_i18n::text(self.locale.get(), key);
-                let name = if s.label.is_empty() || s.label == kind {
-                    kind
-                } else {
-                    format!("{kind} ･ {}", s.label)
-                };
-                let id = target
-                    .generation()
-                    .map_or_else(|| id.into(), |g| format!("{id}-{g}"));
-                let tip = format!("{name} · {time}");
-                let button = IconControl::new(SharedString::from(id), name, icon)
-                    .action(colors, move |_, _, _| {
-                        client.open(Target::Main(MainTarget::Tool(target)))
-                    });
-                Some(quietpro::with_text_tooltip(button, tip, colors).into_any_element())
-            })
-            .collect()
-    }
     pub(crate) fn dark(&self, win: &gpui_kit::Window) -> bool {
         use patina_activity_model::Theme;
         match self.theme.get() {
@@ -389,24 +277,6 @@ fn run(
                                 Target::Main(target) => {
                                     windows.open_main(&client, target, cx).await
                                 }
-                                Target::Notice { dialog } => {
-                                    let shown = if dialog {
-                                        windows.show_dialog(&client, cx).await
-                                    } else {
-                                        windows.show_notice(&client, cx).await
-                                    };
-                                    if !shown {
-                                        let result = client.tool(
-                                            patina_desktop_protocol::tools::call::display_failed(),
-                                        );
-                                        cx.update(|cx| {
-                                            cx.spawn(async move |_| {
-                                                let _ = result.await;
-                                            })
-                                            .detach()
-                                        });
-                                    }
-                                }
                                 Target::Mini { focus } => {
                                     windows
                                         .open_mini(
@@ -418,19 +288,9 @@ fn run(
                                         .await
                                 }
                             }
-                            cx.update(|cx| client.refresh_shortcuts(cx));
                             if cx.update(|cx| cx.windows().is_empty()) {
                                 client.idle();
                             }
-                        }
-                        ToWindow::ToolChanged { background } => {
-                            cx.update(|cx| {
-                                client.refresh_shortcuts(cx);
-                                windows.refresh_notices(cx);
-                                if background {
-                                    windows.refresh_tools(cx);
-                                }
-                            });
                         }
                         ToWindow::Changed {
                             revision,

@@ -62,58 +62,14 @@ pub struct BackupWebFaviconCache {
     pub updated_at: i64,
 }
 
-#[derive(Clone, Debug)]
-pub struct BackupToolReminder {
-    pub restore_key: Option<String>,
-    pub label: String,
-    pub scheduled_at: i64,
-    pub created_at: i64,
-    pub status: String,
-    pub fired_at: Option<i64>,
-    pub cancelled_at: Option<i64>,
-    pub recurrence: Option<crate::reminder_schedule::ReminderRecurrence>,
-    pub recurrence_anchor_at: Option<i64>,
-}
-
-#[derive(Clone, Debug)]
-pub struct BackupToolPomodoroRun {
-    pub completed_groups: i64,
-    pub task_label: Option<String>,
-    pub task_deleted_at: Option<i64>,
-    pub phase: String,
-    pub status: String,
-    pub cycle_index: i64,
-    pub focus_ms: i64,
-    pub short_break_ms: i64,
-    pub long_break_ms: i64,
-    pub long_break_every: i64,
-    pub phase_started_at: Option<i64>,
-    pub phase_paused_at: Option<i64>,
-    pub phase_remaining_ms: Option<i64>,
-    pub completed_focus_count: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Clone, Debug)]
-pub struct BackupToolDailyStats {
-    pub date_key: String,
-    pub completed_pomodoros: i64,
-    pub updated_at: i64,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct BackupRecords {
-    pub free_focus_tasks: Vec<crate::free_focus::FreeFocusTask>,
     pub sessions: Vec<BackupSession>,
     pub title_samples: Vec<BackupTitleSample>,
     pub settings: Vec<BackupSetting>,
     pub icon_cache: Vec<BackupIconCache>,
     pub web_activity_segments: Vec<BackupWebActivitySegment>,
     pub web_favicon_cache: Vec<BackupWebFaviconCache>,
-    pub tool_reminders: Vec<BackupToolReminder>,
-    pub tool_pomodoro_runs: Vec<BackupToolPomodoroRun>,
-    pub tool_daily_stats: Vec<BackupToolDailyStats>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Serialize)]
@@ -136,10 +92,6 @@ pub struct BackupPreview {
     pub setting_count: usize,
     pub icon_cache_count: usize,
     pub web_activity_segment_count: usize,
-    pub tool_reminder_count: usize,
-    pub tool_pomodoro_run_count: usize,
-    pub tool_daily_stats_count: usize,
-    pub tool_activity_reminder_rule_count: usize,
 }
 
 #[derive(Debug)]

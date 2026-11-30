@@ -409,7 +409,7 @@ Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个
 
 安装包签名使用预哈希 Minisign，签名的 trusted comment 必须严格等于 `patina-desktop <version> <platform>`。客户端同时验证包字节和该签名注释，防止把旧版本、其他架构或 Tauri 安装包改名后作为当前桌面版的更新。版本不高于当前版本时不提供安装；稳定版不接受预发布版。更新签名与 Windows Authenticode 是不同契约。
 
-构建需要仓库指定的 Rust 工具链、目标 Windows 架构及插件使用的 Wasm 目标，并需要 NSIS 和 Minisign。使用与应用公钥匹配的私钥，在仓库根目录为各架构选择独立的空输出目录。
+构建需要仓库指定的 Rust 工具链、目标 Windows 架构、NSIS 和 Minisign。使用与应用公钥匹配的私钥，在仓库根目录为各架构选择独立的空输出目录。
 
 ```powershell
 cargo xtask release package --target x64 --output target/bundles/x64 --makensis $makensis --minisign $minisign --signing-key $signingKey --base-url $assetBaseUrl

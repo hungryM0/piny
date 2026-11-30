@@ -167,7 +167,6 @@ pub(super) async fn serve(
     let requests = Rc::new(requests);
     let recorder = &requests.recording;
     let tray = &requests.tray;
-    let tools = &requests.tools;
     let mut exit = ExitAction::Quit;
     let (events, inbox) = async_channel::unbounded();
     let tray_events = events.clone();
@@ -207,17 +206,6 @@ pub(super) async fn serve(
                 }
                 Event::Action(Action::Main) => Some(Target::Main(MainTarget::Resume)),
                 Event::Action(Action::Today) => Some(Target::Main(MainTarget::Today)),
-                Event::Action(Action::ToolNotice { dialog }) => Some(Target::Notice { dialog }),
-                Event::Action(Action::WakeTools) => {
-                    tools.wake();
-                    None
-                }
-                Event::Action(Action::ToolChanged { background }) => {
-                    if let Some(w) = &worker {
-                        let _ = w.tx.send(ToWindow::ToolChanged { background });
-                    }
-                    None
-                }
                 Event::Action(Action::Mini { focus }) => Some(Target::Mini { focus }),
                 Event::Action(action @ (Action::Refresh | Action::SetPaused(_))) => {
                     if let Action::SetPaused(paused) = action
@@ -384,14 +372,6 @@ pub(super) async fn serve(
                     Err(e) => {
                         windows_open.store(false, Ordering::Release);
                         eprintln!("start window process: {e}");
-                        if matches!(target, Target::Notice { .. }) {
-                            let _ = tools
-                                .request(
-                                    patina_desktop_protocol::tools::ToolRequest::DisplayFailed,
-                                    requests.preferences.locale().tag(),
-                                )
-                                .await;
-                        }
                     }
                 }
             }

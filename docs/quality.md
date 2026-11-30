@@ -139,7 +139,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 审查结果分为 `Mergeable`、`Needs Author Changes`、`Not Accepted` 或 `Declined`，由实际准入和审查结果决定。
 
-测试必须真正覆盖命中的风险域并能被默认测试图或 Cargo module tree 到达。未注册测试、无关 smoke、只删除断言或只写“已测试”都不是正向证据。插件能力、窗口消息或安装交接的授权边界变化须验证允许和拒绝路径，涵盖过期的工具实例、错版对端或无效安装凭据等实际受影响情形。
+测试必须真正覆盖命中的风险域并能被默认测试图或 Cargo module tree 到达。未注册测试、无关 smoke、只删除断言或只写“已测试”都不是正向证据。窗口消息或安装交接的授权边界变化须验证允许和拒绝路径，涵盖错版对端或无效安装凭据等实际受影响情形。
 
 ## 工程表述
 

@@ -12,6 +12,156 @@ macro_rules! response {
     };
 }
 
+#[tokio::test]
+async fn exports_preserve_source_values_and_format_specific_cells() -> Result<(), Error> {
+    use arrow::array::{Array, Float64Array, Int64Array, StringArray};
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("patina.db");
+    let pool = patina_activity::open_database(&db).await?;
+    sqlx::raw_sql(
+        "INSERT INTO sessions (id, app_name, exe_name, window_title, start_time, end_time, duration)
+         VALUES (7, '  =1+1', 'APP.EXE', '  ', 1704100060000, 1704100120000, 60000);
+         INSERT INTO web_activity_segments (id, browser_client_id, browser_kind, browser_exe_name,
+             domain, normalized_domain, title, start_time, end_time, duration, created_at, updated_at)
+         VALUES (9, 'test', 'chrome', 'chrome.exe', 'site.example', 'site.example',
+             'A|B', 1704100000000, 1704100012345, 12345, 1704100000000, 1704100012345);
+         INSERT INTO anonymous_activity (id, start_time, end_time, observed_until, is_web)
+         VALUES ('anon', 1704100200000, 1704100230000, 1704100230000, 1);",
+    )
+    .execute(&pool)
+    .await?;
+    let storage = patina_activity::StorageOperations::new(
+        root.path(),
+        &db,
+        pool.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    for format in ["csv", "markdown", "parquet", "sqlite"] {
+        let reply = storage
+            .request(R::Export(ExportDataRequest {
+                format: format.into(),
+                output_path: root.path().join(format).to_string_lossy().into(),
+                start_time: None,
+                end_time: None,
+                selected_fields: Some(
+                    patina_activity::ALL_EXPORT_FIELDS
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                ),
+            }))
+            .await?;
+        assert_eq!(response!(reply, ExportCount), 3);
+    }
+
+    let mut csv = csv::Reader::from_path(root.path().join("csv"))?;
+    let headers = csv.headers()?.clone();
+    let rows = csv.records().collect::<Result<Vec<_>, _>>()?;
+    let index = |key| headers.iter().position(|field| field == key).unwrap();
+    assert_eq!(
+        (&rows[0][index("record_type")], &rows[0][index("app_name")]),
+        ("session", "'  =1+1")
+    );
+    assert_eq!(
+        (
+            &rows[0][index("window_title")],
+            &rows[0][index("source_key")]
+        ),
+        ("  ", "app.exe")
+    );
+    assert_eq!(
+        (
+            &rows[1][index("page_title")],
+            &rows[1][index("duration_minutes")]
+        ),
+        ("A|B", "0.206")
+    );
+    assert_eq!(
+        (
+            &rows[2][index("record_type")],
+            &rows[2][index("duration_minutes")]
+        ),
+        ("anonymous_web", "0.5")
+    );
+
+    let markdown = fs::read_to_string(root.path().join("markdown"))?;
+    let rows: Vec<_> = markdown
+        .lines()
+        .filter(|line| {
+            ["| session |", "| web |", "| anonymous\\_web |"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        })
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].starts_with("| web |") && rows[0].contains(r"A\|B"));
+    assert!(rows[1].starts_with("| session |") && rows[1].contains("|   =1+1 | APP.EXE | — |"));
+    assert!(rows[2].contains("| 0.5 |"));
+
+    let batch =
+        ParquetRecordBatchReaderBuilder::try_new(fs::File::open(root.path().join("parquet"))?)?
+            .build()?
+            .next()
+            .unwrap()?;
+    let ids = batch
+        .column_by_name("session_id")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    assert_eq!(ids.iter().collect::<Vec<_>>(), [Some(7), None, None]);
+    let titles = batch
+        .column_by_name("window_title")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(titles.iter().collect::<Vec<_>>(), [Some("  "), None, None]);
+    let minutes = batch
+        .column_by_name("duration_minutes")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    assert_eq!(
+        minutes.iter().collect::<Vec<_>>(),
+        [Some(1.0), Some(12345.0 / 60000.0), Some(0.5)]
+    );
+    assert_eq!(
+        batch.num_columns(),
+        patina_activity::ALL_EXPORT_FIELDS.len()
+    );
+
+    let mut sqlite = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(root.path().join("sqlite"))
+            .read_only(true),
+    )
+    .await?;
+    let session: (i64, String, String) =
+        sqlx::query_as("SELECT session_id, app_name, window_title FROM sessions")
+            .fetch_one(&mut sqlite)
+            .await?;
+    assert_eq!(session, (7, "  =1+1".into(), "  ".into()));
+    let web: (i64, String, f64) = sqlx::query_as(
+        "SELECT web_segment_id, page_title, duration_minutes FROM web_activity_segments",
+    )
+    .fetch_one(&mut sqlite)
+    .await?;
+    assert_eq!(web, (9, "A|B".into(), 12345.0 / 60000.0));
+    let anonymous: (String, f64, Option<String>) =
+        sqlx::query_as("SELECT record_type, duration_minutes, app_name FROM anonymous_activity")
+            .fetch_one(&mut sqlite)
+            .await?;
+    assert_eq!(anonymous, ("anonymous_web".into(), 0.5, None));
+    sqlite.close().await?;
+    pool.close().await;
+    Ok(())
+}
+
 #[test]
 fn restore_tauri_1_10_snapshot_to_a_fresh_profile() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
@@ -149,6 +299,17 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         MainSection::About
     );
     assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
+    rt.block_on(
+        sqlx::query("INSERT INTO settings(key,value) VALUES('__update_resume_page','Tools')")
+            .execute(&pool),
+    )?;
+    assert_eq!(
+        rt.block_on(navigation.main_navigation())?,
+        MainNavigation {
+            section: MainSection::Today,
+            ..history
+        }
+    );
     rt.block_on(
         sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_sidebar_labels')")
             .execute(&pool),

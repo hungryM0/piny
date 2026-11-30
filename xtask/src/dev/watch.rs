@@ -17,9 +17,6 @@ pub(super) const WATCHED_DIRECTORIES: &[(&str, bool)] = &[
     ("crates", true),
     ("locales", true),
     ("packaging/windows", true),
-    ("plugins/bundled", false),
-    ("plugins/bundled/focus", true),
-    ("plugins/bundled/reminders", true),
     ("vendor", true),
 ];
 

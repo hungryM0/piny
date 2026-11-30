@@ -94,12 +94,12 @@ impl ActivityBridges {
             )
             .await
             {
-                Ok(change) => {
-                    if change.changed() {
+                Ok(changed) => {
+                    if changed {
                         this.web.expiry_changed.notify_one();
                         this.host.notify();
                     }
-                    web_activity_request::recording_response(change.changed(), now)
+                    web_activity_request::recording_response(changed, now)
                 }
                 Err(_) => web_activity_request::error_response(
                     400,

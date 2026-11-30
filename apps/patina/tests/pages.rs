@@ -27,8 +27,6 @@ mod services;
 #[path = "pages/storage.rs"]
 mod storage;
 mod support;
-#[path = "pages/tools.rs"]
-mod tools;
 #[path = "pages/trend_chart.rs"]
 mod trend_chart;
 #[path = "pages/window_scale.rs"]
@@ -355,7 +353,6 @@ fn navigate_in_locale(tag: &str) -> Result<(), Error> {
                     "history.title",
                     "data.title",
                     "mapping.title",
-                    "tools.title",
                     "settings.title",
                     "about.title",
                     "dashboard.title",
@@ -417,7 +414,6 @@ fn navigate_in_locale(tag: &str) -> Result<(), Error> {
             "history.title",
             "data.title",
             "mapping.title",
-            "tools.title",
             "about.title",
             "dashboard.title",
             "settings.title",
@@ -1968,8 +1964,6 @@ fn page_header_layout() -> Result<(), Error> {
         );
         Ok(())
     };
-    click(hwnd, "Tools")?;
-    check_header("Tools", &["Plugin store", "Tools settings"])?;
     for page in ["History", "Data", "Classification", "Settings", "About"] {
         click(hwnd, page)?;
         let actions: &[&str] = match page {

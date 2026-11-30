@@ -1,8 +1,0 @@
-{
-  "id": "example.counter",
-  "name": "Counter",
-  "version": "0.1.0",
-  "api": 1,
-  "entry": "panel",
-  "capabilities": ["panel"]
-}

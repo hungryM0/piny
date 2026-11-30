@@ -19,24 +19,12 @@ pub(super) async fn load_backup_records(pool: &Pool<Sqlite>) -> Result<BackupRec
     let web_activity_segments = repositories::web_activity::fetch_all_for_backup(pool).await?;
     let web_favicon_cache =
         repositories::web_activity::fetch_all_favicon_cache_for_backup(pool).await?;
-    let tool_reminders = repositories::tools::fetch_all_reminders_for_backup(pool).await?;
-    let tool_pomodoro_runs = repositories::tools::fetch_all_pomodoro_runs_for_backup(pool).await?;
-    let tool_daily_stats = repositories::tools::fetch_all_daily_stats_for_backup(pool).await?;
-
     Ok(BackupRecords {
-        free_focus_tasks: if crate::data::schema_contracts::has_free_focus_schema(pool).await? {
-            repositories::tools::free_focus::fetch(pool).await?
-        } else {
-            vec![]
-        },
         sessions,
         title_samples,
         settings,
         icon_cache,
         web_activity_segments,
         web_favicon_cache,
-        tool_reminders,
-        tool_pomodoro_runs,
-        tool_daily_stats,
     })
 }

@@ -48,29 +48,20 @@ fn tools(root: &Path) -> Result<()> {
             "warnings",
         ],
     )?;
+    let worker = root.join("examples/remote-status-bridge-worker");
+    cargo(&worker, &["test", "--locked"])?;
+    cargo(&worker, &["fmt", "--all", "--", "--check"])?;
     cargo(
-        &root.join("examples/remote-status-bridge-worker"),
-        &["test", "--locked"],
+        &worker,
+        &[
+            "build",
+            "--locked",
+            "--workspace",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+        ],
     )?;
-    for project in [
-        "examples/remote-status-bridge-worker",
-        "plugins/bundled",
-        "plugins/counter",
-    ] {
-        let project = root.join(project);
-        cargo(&project, &["fmt", "--all", "--", "--check"])?;
-        cargo(
-            &project,
-            &[
-                "build",
-                "--locked",
-                "--workspace",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--release",
-            ],
-        )?;
-    }
     Ok(())
 }
 
@@ -108,7 +99,6 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
             "patina",
             "patina-ui",
             "patina-activity",
-            "patina-plugin-host",
             "patina-windows-integration",
         ] {
             let output = Command::new(env!("CARGO"))
@@ -169,12 +159,11 @@ fn forbidden_dependency(package: &str, name: &str) -> bool {
             name,
             "patina-activity" | "patina-storage" | "libsqlite3-sys"
         );
-    let engine = matches!(name, "patina-plugin-host" | "wasmi" | "wasmtime" | "wasmer");
+    let engine = matches!(name, "wasmi" | "wasmtime" | "wasmer");
     name.contains("tauri")
         || match package {
             "patina-ui" => storage || engine,
             "patina-activity" => gui,
-            "patina-plugin-host" => gui || storage || name == "patina-desktop-protocol",
             "patina-windows-integration" => gui || storage || engine,
             _ => false,
         }
@@ -240,14 +229,6 @@ mod tests {
         assert!(!forbidden_dependency("patina", "gpui-kit"));
         assert!(!forbidden_dependency("patina-ui", "gpui-kit"));
         assert!(!forbidden_dependency("patina-activity", "sqlx-core"));
-        assert!(!forbidden_dependency(
-            "patina-plugin-host",
-            "patina-plugin-sdk"
-        ));
-        assert!(!forbidden_dependency("patina-plugin-host", "wasmtime"));
-        for name in ["patina-desktop-protocol", "gpui-kit", "sqlx-core"] {
-            assert!(forbidden_dependency("patina-plugin-host", name));
-        }
         for name in ["sqlx-core", "patina-activity", "wasmtime"] {
             assert!(forbidden_dependency("patina-ui", name));
             assert!(forbidden_dependency("patina-windows-integration", name));

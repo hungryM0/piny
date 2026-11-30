@@ -67,9 +67,6 @@ pub async fn delete(pool: &Pool<Sqlite>, batch_id: &str) -> Result<ImportDeleteR
     .ok_or_else(|| "import batch no longer exists".to_string())?;
     let deleted_exact_sessions = row.get::<i64, _>("exact_session_count");
     let deleted_hour_buckets = row.get::<i64, _>("hour_bucket_count");
-    let named = super::icon_retention::named_reminder_apps(&mut tx)
-        .await
-        .map_err(|e| e.to_string())?;
     let affected_executables: Vec<String> = sqlx::query_scalar(
         "SELECT exe_name FROM import_exact_sessions WHERE batch_id = ?
          UNION
@@ -90,7 +87,7 @@ pub async fn delete(pool: &Pool<Sqlite>, batch_id: &str) -> Result<ImportDeleteR
         return Err("import batch changed during deletion".to_string());
     }
 
-    super::icon_retention::prune_apps(&mut tx, &affected_executables, &named)
+    super::icon_retention::prune_apps(&mut tx, &affected_executables)
         .await
         .map_err(|e| format!("clean imported app icons: {e}"))?;
     tx.commit()
@@ -300,9 +297,6 @@ mod tests {
         let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
         pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
         pool.execute(crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL)
             .await
             .unwrap();
         pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();

@@ -789,40 +789,6 @@ mod tests {
     }
 
     #[test]
-    fn tools_schema_creates_complete_tool_tables() {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-                pool.execute(schema::TOOLS_TABLES_SCHEMA_SQL).await.unwrap();
-
-                assert!(has_base_tools_schema(&pool).await.unwrap());
-                assert!(!has_software_reminder_rules_schema(&pool).await.unwrap());
-            });
-    }
-
-    #[test]
-    fn software_reminder_schema_creates_rule_table() {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-                pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
-                    .await
-                    .unwrap();
-                pool.execute(schema::SOFTWARE_REMINDER_RULES_SCHEMA_SQL)
-                    .await
-                    .unwrap();
-
-                assert!(has_software_reminder_rules_schema(&pool).await.unwrap());
-            });
-    }
-
-    #[test]
     fn web_activity_schema_creates_complete_table() {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1212,90 +1178,6 @@ mod tests {
             assert_eq!(rows[0].get::<i64, _>("version"), expected[0].0);
             assert_eq!(rows[0].get::<String, _>("description"), expected[0].1);
             assert_eq!(rows[0].get::<Vec<u8>, _>("checksum"), expected[0].2);
-        });
-    }
-
-    #[test]
-    fn current_schema_history_preserves_tools_schema_row() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-            pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
-                .await
-                .unwrap();
-            pool.execute(schema::TOOLS_TABLES_SCHEMA_SQL).await.unwrap();
-            create_sqlx_migrations_table(&pool).await;
-            pool.execute(
-                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-                 VALUES (1, 'old_v1', 1, x'01', 0),
-                        (2, 'old_v2', 1, x'02', 0)",
-            )
-            .await
-            .unwrap();
-
-            let normalized = normalize_current_baseline_migration_history_for_pool(&pool)
-                .await
-                .unwrap();
-
-            assert!(normalized);
-            let rows = sqlx::query("SELECT version, description, checksum FROM _sqlx_migrations")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-            let mut expected = expected_migration_metadata();
-            expected.truncate(2);
-
-            assert_eq!(rows.len(), expected.len());
-            for (version, description, checksum) in expected {
-                assert!(rows.iter().any(|row| {
-                    row.get::<i64, _>("version") == version
-                        && row.get::<String, _>("description") == description
-                        && row.get::<Vec<u8>, _>("checksum") == checksum
-                }));
-            }
-        });
-    }
-
-    #[test]
-    fn current_schema_history_preserves_software_reminder_schema_row() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-            pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
-                .await
-                .unwrap();
-            pool.execute(schema::TOOLS_TABLES_SCHEMA_SQL).await.unwrap();
-            pool.execute(schema::SOFTWARE_REMINDER_RULES_SCHEMA_SQL)
-                .await
-                .unwrap();
-            create_sqlx_migrations_table(&pool).await;
-            pool.execute(
-                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-                 VALUES (1, 'old_v1', 1, x'01', 0),
-                        (2, 'old_v2', 1, x'02', 0),
-                        (3, 'old_v3', 1, x'03', 0)",
-            )
-            .await
-            .unwrap();
-
-            let normalized = normalize_current_baseline_migration_history_for_pool(&pool)
-                .await
-                .unwrap();
-
-            assert!(normalized);
-            let rows = sqlx::query("SELECT version, description, checksum FROM _sqlx_migrations")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-            let mut expected = expected_migration_metadata();
-            expected.truncate(3);
-
-            assert_eq!(rows.len(), expected.len());
-            for (version, description, checksum) in expected {
-                assert!(rows.iter().any(|row| {
-                    row.get::<i64, _>("version") == version
-                        && row.get::<String, _>("description") == description
-                        && row.get::<Vec<u8>, _>("checksum") == checksum
-                }));
-            }
         });
     }
 

@@ -1,6 +1,6 @@
 mod settings;
 
-use crate::{login::LoginEntry, tool_service::ToolService, tray::Tray};
+use crate::{login::LoginEntry, tray::Tray};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use patina_activity::{
     ActivityError, ActivityQueries, Classification, Preferences, RecordingControl,
@@ -44,7 +44,6 @@ pub(super) struct DesktopRequests {
     pub preferences: Preferences,
     pub storage: StorageOperations,
     pub recording: RecordingControl,
-    pub tools: ToolService,
     pub tray: Tray,
     pub login: LoginEntry,
     pub updater: patina_updater::Service,
@@ -80,7 +79,6 @@ impl Dispatch {
             | WindowRequest::SavePreferences(..) => Self::Serial,
             WindowRequest::OpenExternal(_)
             | WindowRequest::Storage(_)
-            | WindowRequest::Tools(_)
             | WindowRequest::HistoryMinimum(..)
             | WindowRequest::Rules
             | WindowRequest::ClassificationMode(_)
@@ -173,9 +171,6 @@ impl DesktopRequests {
                     .await
                     .map_err(activity_error)?,
             ),
-            WindowRequest::Tools(request) => {
-                return self.tools.request(request, locale.tag()).await;
-            }
             WindowRequest::DetailZoom(hours) => Reply::Zoom(prefs.detail_zoom(hours).await?),
             WindowRequest::SaveMini(mini) => {
                 prefs.save_mini(&mini).await?;
@@ -210,27 +205,19 @@ impl DesktopRequests {
                 Reply::Done
             }
             WindowRequest::DeleteApplication(exe, confirmed) => {
-                let apply = confirmed.is_some();
                 let impact = self
                     .classification
                     .delete_application(exe, confirmed)
                     .await
                     .map_err(activity_error)?;
-                if apply {
-                    self.tools.wake();
-                }
                 Reply::Deletion(impact)
             }
             WindowRequest::DeleteWebsite(identity, confirmed) => {
-                let apply = confirmed.is_some();
                 let impact = self
                     .classification
                     .delete_website(identity, confirmed)
                     .await
                     .map_err(activity_error)?;
-                if apply {
-                    self.tools.wake();
-                }
                 Reply::Deletion(impact)
             }
             WindowRequest::Preferences => {
@@ -267,7 +254,7 @@ impl DesktopRequests {
                             .apply_visibility(state)
                             .map_err(std::io::Error::other)
                     },
-                    prefs.save_preferences(old, next),
+                    prefs.save_preferences(old, *next),
                 )
                 .await?;
                 self.tray.behavior.set(desired);

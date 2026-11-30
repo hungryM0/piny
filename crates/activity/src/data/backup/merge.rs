@@ -7,7 +7,6 @@ pub(super) async fn merge_backup_records_in_tx(
     records: &BackupRecords,
 ) -> Result<(), String> {
     repositories::sessions::insert_missing_for_restore(tx, &records.sessions).await?;
-    repositories::tools::free_focus::restore(tx, &records.free_focus_tasks).await?;
     let session_id_map =
         repositories::sessions::resolve_restore_session_id_map(tx, &records.sessions).await?;
     repositories::session_title_samples::insert_missing_for_restore(
@@ -27,13 +26,6 @@ pub(super) async fn merge_backup_records_in_tx(
     repositories::web_activity::insert_missing_favicon_cache_for_restore(
         tx,
         &records.web_favicon_cache,
-    )
-    .await?;
-    repositories::tools::insert_missing_for_restore(
-        tx,
-        &records.tool_reminders,
-        &records.tool_pomodoro_runs,
-        &records.tool_daily_stats,
     )
     .await?;
     repositories::web_links::migrate_legacy_web_grouping(tx).await?;

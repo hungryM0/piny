@@ -51,6 +51,11 @@ fn filled(kit: &Kit) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn production_catalog_generates_and_passes_the_consumer_check() -> Result<()> {
+    run_args(repository(), &["check"])
+}
+
+#[test]
 fn cldr_and_placeholders_survive_a_workbook_round_trip() {
     let dir = input_root();
     let c = Catalog::load(dir.path()).unwrap();

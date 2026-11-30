@@ -84,7 +84,6 @@ fn test_command(s: &str, files: &[Change]) -> bool {
                     || f.path.starts_with("xtask/")
                     || f.path.starts_with("locales/")
                     || f.path.starts_with("examples/")
-                    || f.path.starts_with("plugins/")
             }),
             _ => false,
         },

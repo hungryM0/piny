@@ -17,11 +17,6 @@ pub mod scheduled_export;
 pub mod session_title_samples;
 pub mod sessions;
 pub mod settings;
-#[allow(
-    unused_imports,
-    reason = "the shared tools repository also exports backup operations"
-)]
-pub mod tools;
 pub mod tracker_settings;
 pub mod web_activity;
 #[allow(

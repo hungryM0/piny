@@ -794,24 +794,6 @@ impl Render for Classification {
                             .map(|(a, b)| format!("{a} → {b}"))
                             .collect(),
                     ),
-                    (
-                        "mapping.deletionReminders",
-                        impact
-                            .reminders
-                            .iter()
-                            .filter(|r| !r.shared)
-                            .map(|r| format!("{} ･ {} (#{})", r.label, r.target, r.id))
-                            .collect(),
-                    ),
-                    (
-                        "mapping.deletionSharedReminders",
-                        impact
-                            .reminders
-                            .iter()
-                            .filter(|r| r.shared)
-                            .map(|r| format!("{} ･ {} (#{})", r.label, r.target, r.id))
-                            .collect(),
-                    ),
                 ] {
                     if !items.is_empty() {
                         scope = scope

@@ -64,15 +64,5 @@
   "accessibility.titleBar.maximize": "Развернуть окно",
   "accessibility.titleBar.minimize": "Свернуть окно",
   "accessibility.titleBar.restore": "Восстановить размер окна",
-  "accessibility.tools.createReminder": "Создать напоминание",
-  "accessibility.tools.decreaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Уменьшить ",{"$op":"arg","name":"label"}," на 1 минуту"]}},
-  "accessibility.tools.increaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Увеличить ",{"$op":"arg","name":"label"}," на 1 минуту"]}},
-  "accessibility.tools.openStatusChip": "Открыть состояние инструмента",
-  "accessibility.tools.pausePomodoro": "Приостановить помодоро",
-  "accessibility.tools.resetPomodoro": "Сбросить помодоро",
-  "accessibility.tools.restorePomodoroDefaults": "Восстановить стандартную длительность помодоро",
-  "accessibility.tools.resumePomodoro": "Продолжить помодоро",
-  "accessibility.tools.skipPomodoroPhase": "Пропустить этап помодоро",
-  "accessibility.tools.startPomodoro": "Запустить помодоро",
   "accessibility.miniWindow.openMainWindow": "Открыть главное окно"
 }

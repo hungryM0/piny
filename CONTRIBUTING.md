@@ -39,8 +39,6 @@ Read the owner for the change you are making.
 - [`docs/release.md`](docs/release.md) for release work
 
 The active top-level files under `docs/` are the current sources of truth.
-Files under `docs/archive/` are historical context and should not be used as the
-default implementation basis.
 
 ## 2. Project Priorities
 
@@ -677,8 +675,7 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 - UI 改动请阅读 [`docs/ui.md`](docs/ui.md)
 - 发布改动请阅读 [`docs/release.md`](docs/release.md)
 
-`docs/` 顶层的有效文档是当前事实来源。`docs/archive/` 下的文件是历史背景，
-默认不应作为当前实现依据。
+`docs/` 顶层的有效文档是当前事实来源。
 
 ### 2. 项目优先级
 

@@ -1,12 +1,13 @@
-mod catalog;
-mod generate;
 mod kit;
 #[cfg(test)]
 mod tests;
 mod workbook;
 
-use catalog::{Catalog, Object, Result, json_fingerprint, parse_canonical_locale, string};
 use kit::Kit;
+use patina_i18n_codegen::{
+    catalog::{self, Catalog, Object, Result, json_fingerprint, parse_canonical_locale, string},
+    generate,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -222,9 +223,18 @@ pub fn run(root: &Path, args: Vec<String>) -> Result<()> {
     match cmd.as_str() {
         "check" | "generate" => {
             Args::parse(input, &[], &[], 0)?;
-            generate::run(root, &c, cmd == "generate")?;
+            c.validate()?;
             if cmd == "check" {
+                generate::render(root, &c)?;
                 hardcoded(root, &c)?
+            } else {
+                let status = std::process::Command::new(env!("CARGO"))
+                    .current_dir(root)
+                    .args(["check", "--locked", "-p", "patina-i18n"])
+                    .status()?;
+                if !status.success() {
+                    return Err(format!("localization build failed ({status})").into());
+                }
             }
             println!(
                 "Validated {} locales and {} message keys.",

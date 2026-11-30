@@ -24,9 +24,6 @@ pub enum Action {
     Today,
     SetPaused(bool),
     Refresh,
-    ToolNotice { dialog: bool },
-    ToolChanged { background: bool },
-    WakeTools,
     Exit,
 }
 
@@ -397,13 +394,7 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         };
         if let Some(event) = power {
             recorder.power(event);
-            if matches!(event, "resume" | "unlock") {
-                let _ = tx.try_send(Action::WakeTools);
-            }
             return LRESULT(1);
-        }
-        if msg == WM_TIMECHANGE {
-            let _ = tx.try_send(Action::WakeTools);
         }
         if (matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) || msg == restart)
             && let Err(e) = icon.update(

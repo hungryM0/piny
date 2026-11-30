@@ -11,15 +11,12 @@
 | --- | --- |
 | 消息 key、参数、种类、上下文和消费表面 | [消息契约](../locales/schema.json) |
 | 文案、语言名称、阅读方向、显示顺序和审阅状态 | [各语言目录](../locales)，以语言标签为目录名，`metadata.json` 保存元数据，其余 JSON 按业务域保存消息 |
-| 生成、检查、审阅与 XLSX 交接 | [Rust 开发工具](../xtask/src/i18n) |
+| 消息校验与 Rust 资源生成 | [构建期生成器](../crates/i18n/codegen) |
+| 检查、审阅与 XLSX 交接 | [Rust 开发工具](../xtask/src/i18n) |
 | 语言选择、复数、消息格式化和回退 | [Rust 本地化库](../crates/i18n/src/lib.rs) |
 
 <a id="2-不变量"></a>
 <a id="4-修改或新增文案"></a>
-
-## 插件翻译
-
-提醒和专注各自维护 `locales/<语言标签>.json`。文件中的键对应插件界面，`plugin.name` 同时用于工具列表和页面标题。编辑译文后，用原清单、原 Wasm 和原发布者密钥重新签名打包，再安装 ZIP。预装副本使用插件目录里已签名的 `plugin.wasm` 和语言文件。修改插件 Rust 代码后须重新构建模块并签名。宿主在每次调用时按当前界面语言传入词条，缺失的词条依次使用父语言、`en-US` 和键名。桌面的安装确认与通用日期选择器使用主程序的语言资源。[提醒词条](../plugins/bundled/reminders/locales) · [专注词条](../plugins/bundled/focus/locales) · [插件打包](../plugins/counter/README.md#构建与安装)
 
 ## 修改或新增文案
 
@@ -30,10 +27,9 @@
    cargo xtask i18n review en-US --key native.tray.quit
    ```
 
-3. 重新生成资源并检查。提交源 JSON 和生成文件。单个消费者可以使用生成的类型化函数，例如 `patina_i18n::messages::native_export_records(locale, count)`。
+3. 运行检查并提交源 JSON。Cargo 从 JSON 生成 Rust 资源到构建目录。`cargo xtask i18n generate` 可以单独触发生成。消费者可以使用生成的类型化函数，例如 `patina_i18n::messages::native_export_records(locale, count)`。
 
    ```sh
-   cargo xtask i18n generate
    cargo xtask i18n check
    ```
 
@@ -49,11 +45,10 @@ cargo xtask i18n new fr Français --from en-US --dry-run
 cargo xtask i18n new fr Français --from en-US
 ```
 
-完成所有业务域翻译，逐条复核文本、占位符、各复数分支与结构化说明，然后确认整种语言，生成产物并校验。
+完成所有业务域翻译，逐条复核文本、占位符、各复数分支与结构化说明，然后确认整种语言并校验。
 
 ```sh
 cargo xtask i18n review fr --all
-cargo xtask i18n generate
 cargo xtask i18n check
 ```
 
@@ -79,7 +74,7 @@ cargo xtask i18n export-kit fr Français --from en-US
 cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.xlsx --target fr --label Français --direction ltr --from en-US
 ```
 
-工具检查工作簿版本、消息契约、参考原文、不可编辑列的指纹、行与占位符。缺失或重复的行、改动的参考列、空译文、非预期公式、外部关系和超限解压内容都会使导入失败。原文或契约已经改变时，从当前版本导出新工作簿。核对草稿后用同一命令加 `--apply` 注册新语言，再执行复核、生成和检查。工作簿解析依赖仅用于开发工具。
+工具检查工作簿版本、消息契约、参考原文、不可编辑列的指纹、行与占位符。缺失或重复的行、改动的参考列、空译文、非预期公式、外部关系和超限解压内容都会使导入失败。原文或契约已经改变时，从当前版本导出新工作簿。核对草稿后用同一命令加 `--apply` 注册新语言，再执行复核和检查。工作簿解析依赖仅用于开发工具。
 
 <a id="3-消息模型"></a>
 <a id="31-静态文案"></a>
@@ -109,7 +104,7 @@ cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.
 
 ## 原生资源与回退
 
-桌面页面、无障碍标签、托盘、提醒和 Markdown 导出显式传入 `Locale`。语言相关缓存将 locale 作为键的一部分。动态字段可用 `text` 或 `format_text`，结构化资源可用 `localized_data`。读取无效的持久化语言标签会记录诊断并回退到标准语言。消息在所选语言无法解析时重试标准语言，仍失败则记录诊断并显示 key。结构化资源重试后仍缺失时返回 `None`。
+桌面页面、无障碍标签、托盘和 Markdown 导出显式传入 `Locale`。语言相关缓存将 locale 作为键的一部分。动态字段可用 `text` 或 `format_text`，结构化资源可用 `localized_data`。读取无效的持久化语言标签会记录诊断并回退到标准语言。消息在所选语言无法解析时重试标准语言，仍失败则记录诊断并显示 key。结构化资源重试后仍缺失时返回 `None`。
 
 原生界面和导出中的用户文案使用消息资源。`i18n check` 检查源码中重复的原生标准译文。协议和数据库字段、用户自定义名称、程序名、URL、配色数值及 CSV、SQLite、Parquet 的稳定字段保持原值。
 
@@ -119,7 +114,7 @@ cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.
 
 | 命令 | 验证内容 |
 | --- | --- |
-| `cargo xtask i18n check` | 生产语言、键和参数、CLDR 类别、原文审阅指纹、生成结果、硬编码 |
+| `cargo xtask i18n check` | 生产语言、键和参数、CLDR 类别、原文审阅指纹、Rust 资源生成、硬编码 |
 | `cargo test -p patina-i18n` | 运行时格式化、复数、类型化消息与语言元数据 |
 | `cargo test -p xtask -- i18n::` | 消息校验反例、XLSX 往返与异常输入、审阅失效、原子导入 |
 

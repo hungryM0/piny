@@ -1,5 +1,5 @@
 use crate::data::repositories::web_activity;
-use crate::domain::web_activity::{WebActivityChange, WebActivitySegmentInput};
+use crate::domain::web_activity::WebActivitySegmentInput;
 use crate::engine::web_activity::{WebActivityStore, WebActivityStoreFuture};
 use sqlx::{Pool, Sqlite};
 
@@ -98,7 +98,7 @@ impl WebActivityStore for SqliteWebActivityStore {
         &'a self,
         input: &'a WebActivitySegmentInput,
         now_ms: i64,
-    ) -> WebActivityStoreFuture<'a, WebActivityChange> {
+    ) -> WebActivityStoreFuture<'a, bool> {
         Box::pin(async move {
             web_activity::upsert_active_segment(&self.pool, input, now_ms)
                 .await

@@ -10,16 +10,14 @@ use std::{
     thread,
 };
 
-pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "16";
+pub const WIRE_VERSION: &str = "17";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Target {
     Main(MainTarget),
-    Notice { dialog: bool },
     Mini { focus: bool },
 }
 
@@ -27,7 +25,6 @@ pub enum Target {
 pub enum MainTarget {
     Resume,
     Today,
-    Tool(model::ToolTarget),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,7 +33,6 @@ pub enum WindowRequest {
     InstallUpdate,
     OpenExternal(String),
     Storage(patina_activity_model::StorageRequest),
-    Tools(tools::ToolRequest),
     HistoryMinimum(bool, i64),
     DetailZoom(Option<f32>),
     SaveMini(model::views::mini::MiniPreferences),
@@ -57,7 +53,7 @@ pub enum WindowRequest {
     RepairLogin,
     SavePreferences(
         patina_activity_model::AppPreferences,
-        patina_activity_model::AppPreferences,
+        Box<patina_activity_model::AppPreferences>,
     ),
     Trends(Option<(i64, i64)>, patina_activity_model::SeriesKind),
     History {
@@ -83,9 +79,6 @@ pub enum LoginStatus {
 
 #[derive(Serialize, Deserialize)]
 pub enum ToWindow {
-    ToolChanged {
-        background: bool,
-    },
     Open {
         serial: u64,
         revision: u64,
@@ -120,16 +113,7 @@ pub enum Reply {
     Today(model::DaySummary),
     Recent(model::Recent),
     Icons(Vec<(String, String)>),
-    Tools(ToolList),
-    Stopping(Vec<String>),
-    Shortcuts(Vec<model::Shortcut>),
-    Installed(tools::Installed),
-    Notices(Vec<tools::Notice>),
-    NoticePreferences(model::NoticePreferences),
-    Panel(Vec<tools::Control>),
-    Preview(tools::Preview),
 }
-pub type ToolList = (Vec<tools::Installed>, bool, Option<String>);
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum RequestError {
@@ -187,9 +171,7 @@ reply_types! {
     Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes(([u8;2],bool)),
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
-    Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
-    Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
-    Panel(Vec<tools::Control>), Preview(tools::Preview),
+    Icons(Vec<(String,String)>),
 }
 impl FromReply for () {
     fn from_reply(reply: Reply) -> Result<Self, String> {

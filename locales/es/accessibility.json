@@ -64,15 +64,5 @@
   "accessibility.titleBar.maximize": "Maximizar ventana",
   "accessibility.titleBar.minimize": "Minimizar ventana",
   "accessibility.titleBar.restore": "Restaurar ventana",
-  "accessibility.tools.createReminder": "Crear recordatorio",
-  "accessibility.tools.decreaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Reducir ",{"$op":"arg","name":"label"}," en un minuto"]}},
-  "accessibility.tools.increaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Aumentar ",{"$op":"arg","name":"label"}," en un minuto"]}},
-  "accessibility.tools.openStatusChip": "Abrir estado de la herramienta",
-  "accessibility.tools.pausePomodoro": "Pausar pomodoro",
-  "accessibility.tools.resetPomodoro": "Restablecer pomodoro",
-  "accessibility.tools.restorePomodoroDefaults": "Restaurar duraciones predeterminadas del pomodoro",
-  "accessibility.tools.resumePomodoro": "Reanudar pomodoro",
-  "accessibility.tools.skipPomodoroPhase": "Omitir fase del pomodoro",
-  "accessibility.tools.startPomodoro": "Iniciar pomodoro",
   "accessibility.miniWindow.openMainWindow": "Abrir ventana principal"
 }

@@ -1,19 +1,14 @@
-mod bundled_tools;
-#[cfg(debug_assertions)]
-mod dev_preview;
 mod login;
 mod upgrade;
 pub use upgrade::{adopt_tauri_profile, handoff_tauri_login};
 mod message_loop;
 mod requests;
-mod tool_events;
-mod tool_service;
 mod tray;
 mod window_process;
 
 use patina_activity::{
-    ActivityBridges, ActivityMaintenance, ActivityQueries, Classification, NativeToolData,
-    Preferences, Recorder, RecordingSignals, StorageOperations,
+    ActivityBridges, ActivityMaintenance, ActivityQueries, Classification, Preferences, Recorder,
+    RecordingSignals, StorageOperations,
 };
 use std::{
     env, fs, io,
@@ -262,11 +257,19 @@ pub fn launch(
         result => result?,
     };
     #[cfg(debug_assertions)]
-    dev_preview::exit_with_launcher(&send)?;
+    if env::var_os("PATINA_DEV_SESSION").is_some() {
+        use std::io::Read as _;
+        let sender = send.clone();
+        std::thread::Builder::new()
+            .name("dev-launcher".into())
+            .spawn(move || {
+                let _ = io::stdin().read(&mut [0]);
+                let _ = sender.try_send(Action::Exit);
+            })?;
+    }
     patina_windows_integration::enable_monitor_dpi()?;
     let windows_open = Arc::new(AtomicBool::new(false));
     let revision = Arc::new(AtomicU64::new(0));
-    let usage_active = Arc::new(AtomicBool::new(false));
     let database = patina_activity::prepare_database_for_startup(&root)?;
     let database_runtime = DesktopDatabase::open(&database)?;
     let runtime = &database_runtime.runtime;
@@ -298,13 +301,9 @@ pub fn launch(
     let signals = RecordingSignals::new({
         let send = send.clone();
         let windows_open = windows_open.clone();
-        let usage_active = usage_active.clone();
         let revision = revision.clone();
         move || {
             revision.fetch_add(1, Ordering::AcqRel);
-            if usage_active.load(Ordering::Acquire) {
-                let _ = send.try_send(Action::WakeTools);
-            }
             if windows_open.load(Ordering::Acquire) {
                 let _ = send.try_send(Action::Refresh);
             }
@@ -349,13 +348,6 @@ pub fn launch(
     )?;
     let updater = make_updater(&root).map_err(io::Error::other)?;
     let update_shutdown = updater.clone();
-    let (tools, worker) = tool_service::ToolService::start(
-        root.join("tools"),
-        NativeToolData::new(pool.clone(), runtime.handle().clone()),
-        locale.get().tag().into(),
-        send,
-        usage_active,
-    )?;
     let loop_result = {
         let executor = async_executor::LocalExecutor::new();
         let _runtime_context = runtime.enter();
@@ -370,20 +362,17 @@ pub fn launch(
                 preferences,
                 storage,
                 recording,
-                tools,
                 tray,
                 login,
                 updater,
             },
         )))
     };
-    let tools_stopped = worker.stop();
     let maintenance_stopped = maintenance.shutdown();
     let sealed = recorder.shutdown();
     drop(maintenance);
     drop(recorder);
     drop(database_runtime);
-    tools_stopped?;
     maintenance_stopped?;
     sealed?;
     let exit = loop_result?;
