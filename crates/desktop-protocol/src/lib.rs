@@ -11,7 +11,7 @@ use std::{
 };
 
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "17";
+pub const WIRE_VERSION: &str = "18";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -39,12 +39,9 @@ pub enum WindowRequest {
     HistoryZoom(Option<f32>),
     HistoryModes(Option<[u8; 2]>),
     Rules,
-    ClassificationMode(bool),
     DeleteApplication(String, Option<patina_activity_model::DeletionImpact>),
-    DeleteWebsite(String, Option<patina_activity_model::DeletionImpact>),
     SaveRules(
         Vec<patina_activity_model::AppRule>,
-        Option<patina_activity_model::WebsiteRuleDraft>,
         Vec<patina_activity_model::AppLinkEdit>,
         Vec<patina_activity_model::CategoryEdit>,
     ),
@@ -60,7 +57,6 @@ pub enum WindowRequest {
         day: i64,
         app: Option<String>,
         titles: bool,
-        web: bool,
     },
     Today,
     Recent,
@@ -104,7 +100,7 @@ pub enum Reply {
     Storage(StorageReply),
     Update(patina_updater::Snapshot),
     Zoom(f32),
-    HistoryModes(([u8; 2], bool)),
+    HistoryModes([u8; 2]),
     Rules(model::ClassificationRules),
     Deletion(model::DeletionImpact),
     Preferences(model::AppPreferences),
@@ -168,7 +164,7 @@ macro_rules! reply_types {
 }
 reply_types! {
     Login(LoginStatus),
-    Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes(([u8;2],bool)),
+    Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes([u8;2]),
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
     Icons(Vec<(String,String)>),
@@ -283,10 +279,10 @@ pub fn writer<T: Serialize + Send + 'static>(
 mod tests {
     use super::*;
     #[test]
-    fn window_requests_keep_the_version_two_wire_tag() {
+    fn window_requests_round_trip_with_current_payloads() {
         for frame in [
             r#"{"Query":[7,"Preferences"]}"#,
-            r#"{"Query":[8,{"SaveRules":[[],null,[],[]]}]}"#,
+            r#"{"Query":[8,{"SaveRules":[[],[],[]]}]}"#,
         ] {
             let message: FromWindow = serde_json::from_str(frame).unwrap();
             assert!(

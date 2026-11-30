@@ -11,7 +11,7 @@ pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_p
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::FOCUS_HISTORY_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::WEB_RECORDING_RETIREMENT_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
@@ -615,6 +615,7 @@ async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
         schema_contracts::has_free_focus_schema(pool).await?,
         schema_contracts::has_reminder_identity_schema(pool).await?,
         schema_contracts::has_focus_history(pool).await?,
+        schema_contracts::has_retired_web_recording(pool).await?,
         schema_contracts::has_pomodoro_completions_schema(pool).await?,
         schema_contracts::has_retired_timer(pool).await?,
         schema_contracts::has_unique_activity_reminder_targets(pool).await?,
@@ -770,6 +771,80 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn retirement_upgrades_pending_exports_and_preserves_archived_data() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        run_current_migrations(&pool).await.unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?")
+            .bind(schema::WEB_RECORDING_RETIREMENT_VERSION)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.execute(
+            sqlx::raw_sql(
+                "INSERT INTO web_activity_segments
+                    (id, browser_client_id, browser_kind, browser_exe_name, domain, normalized_domain,
+                     url, start_time, end_time, duration, created_at, updated_at)
+                 VALUES (1, 'client', 'edge', 'edge.exe', 'example.test', 'example.test',
+                    'https://example.test/a', 1000, 2000, 1000, 1000, 2000);
+                 INSERT INTO scheduled_export_config
+                    (id, enabled, cadence, local_time_minutes, target_dir, format, selected_fields_json,
+                     plan_generation, schedule_anchor_at_ms, updated_at_ms)
+                 VALUES (1, 1, 'daily', 120, 'exports', 'csv', '[\"url\",\"app_name\",\"duration_ms\"]',
+                    'schedule', 0, 0);
+                 INSERT INTO scheduled_export_runs
+                    (run_key, plan_generation, cadence, logical_start_date, logical_end_date,
+                     period_start_ms, period_end_ms, format, selected_fields_json, target_path, staging_path,
+                     phase, status, file_state, attempt_count, row_count, sha256, started_at_ms, updated_at_ms)
+                 VALUES ('pending', 'schedule', 'daily', '2026-01-01', '2026-01-02', 0, 1,
+                            'csv', '[\"url\"]', 'pending.csv', 'pending-staging.csv',
+                            'written', 'running', 'present', 1, 3, NULL, 0, 0),
+                        ('completed', 'schedule', 'daily', '2026-01-02', '2026-01-03', 1, 2,
+                            'csv', '[\"url\"]', 'completed.csv', NULL,
+                            'succeeded', 'succeeded', 'present', 1, 3, 'hash', 0, 0);"
+            )
+        ).await.unwrap();
+        for _ in 0..2 {
+            prepare_pool_schema(&pool, Path::new("patina.db"))
+                .await
+                .unwrap();
+        }
+
+        let config_fields: String =
+            sqlx::query_scalar("SELECT selected_fields_json FROM scheduled_export_config")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(config_fields, r#"["app_name","duration_ms"]"#);
+        let (phase, fields, stage, row_count): (String, String, String, Option<i64>) = sqlx::query_as(
+            "SELECT phase, selected_fields_json, staging_path, row_count FROM scheduled_export_runs WHERE run_key='pending'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(phase, "claimed");
+        assert_eq!(
+            fields,
+            r#"["record_type","category","start_time","end_time","duration_ms","app_name","exe_name","window_title"]"#
+        );
+        assert_eq!(stage, "pending-staging.csv");
+        assert_eq!(row_count, None);
+        let completed: (String, String, String) = sqlx::query_as(
+            "SELECT phase, selected_fields_json, sha256 FROM scheduled_export_runs WHERE run_key='completed'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            completed,
+            ("succeeded".into(), r#"["url"]"#.into(), "hash".into())
+        );
+        let archived: (String, i64) =
+            sqlx::query_as("SELECT url,duration FROM web_activity_segments WHERE id=1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(archived, ("https://example.test/a".into(), 1000));
     }
 
     #[test]

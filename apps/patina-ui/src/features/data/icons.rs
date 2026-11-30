@@ -1,5 +1,4 @@
 use super::{DataPage, HashMap, SeriesKind, Trends};
-use crate::features::source_icon::cache::SiteIcons;
 pub(super) use crate::features::source_icon::cache::SourceIcon;
 use gpui_kit::{Context, Task};
 use patina_activity_model::Series;
@@ -11,30 +10,14 @@ mod tests;
 #[derive(Default)]
 pub(super) struct IconCache {
     apps: HashMap<String, Option<SourceIcon>>,
-    sites: SiteIcons,
-}
-
-fn site_source(series: &Series) -> Option<&str> {
-    series
-        .favicon
-        .as_deref()
-        .filter(|source| !source.is_empty())
 }
 
 impl IconCache {
-    pub(super) fn trim(&mut self, kind: SeriesKind) {
+    pub(super) fn trim(&mut self) {
         let mut budget = crate::features::source_icon::cache::RetainedIcons::default();
-        if kind == SeriesKind::Web {
-            self.sites.trim(&mut budget);
-        }
+
         self.apps
             .retain(|key, icon| budget.admit(key, icon.as_ref()));
-        if kind != SeriesKind::Web {
-            self.sites.trim(&mut budget);
-        }
-    }
-    pub(super) fn site(&self, source: &str) -> Option<SourceIcon> {
-        self.sites.get(source)
     }
     pub(super) fn ready(&self, kind: SeriesKind, trend: &Trends) -> bool {
         trend.series.iter().all(|s| {
@@ -42,7 +25,6 @@ impl IconCache {
                 || match kind {
                     SeriesKind::Category => true,
                     SeriesKind::App => self.apps.contains_key(&s.key),
-                    SeriesKind::Web => site_source(s).is_none_or(|src| self.sites.ready(src)),
                 }
         })
     }
@@ -51,7 +33,6 @@ impl IconCache {
         match kind {
             SeriesKind::Category => None,
             SeriesKind::App => self.apps.get(&s.key)?.clone(),
-            SeriesKind::Web => self.sites.get(site_source(s)?),
         }
     }
 
@@ -60,16 +41,13 @@ impl IconCache {
         trends: impl Iterator<Item = (SeriesKind, &'a Trends)>,
     ) {
         let mut apps = std::collections::HashSet::new();
-        let mut sites = std::collections::HashSet::new();
         for (kind, trend) in trends {
             match kind {
                 SeriesKind::App => apps.extend(trend.series.iter().map(|s| s.key.as_str())),
-                SeriesKind::Web => sites.extend(trend.series.iter().filter_map(site_source)),
                 SeriesKind::Category => {}
             }
         }
         self.apps.retain(|key, _| apps.contains(key.as_str()));
-        self.sites.retain(|source| sites.contains(source));
     }
 }
 
@@ -129,25 +107,7 @@ impl DataPage {
         }
         let executor = cx.background_executor().clone();
         let renderer = cx.svg_renderer();
-        if kind == SeriesKind::Web {
-            let visible = self
-                .visible_series(kind, trend, cx)
-                .into_iter()
-                .filter_map(site_source)
-                .collect();
-            return Some(
-                self.cache.icons.sites.prepare(
-                    trend
-                        .series
-                        .iter()
-                        .filter(|s| s.key != "activity:anonymous")
-                        .filter_map(site_source),
-                    &visible,
-                    &executor,
-                    renderer,
-                ),
-            );
-        }
+
         let keys: Vec<_> = trend
             .series
             .iter()

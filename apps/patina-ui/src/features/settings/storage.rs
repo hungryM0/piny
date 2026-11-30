@@ -26,7 +26,7 @@ struct Confirmation {
     focus: Option<FocusHandle>,
 }
 
-const FIELD_GROUPS: [(&str, &[&str]); 6] = [
+const FIELD_GROUPS: [(&str, &[&str]); 5] = [
     (
         "export.groupActivity",
         &[
@@ -51,29 +51,11 @@ const FIELD_GROUPS: [(&str, &[&str]); 6] = [
         ],
     ),
     (
-        "export.groupWeb",
-        &[
-            "domain",
-            "normalized_domain",
-            "url",
-            "page_title",
-            "web_segment_id",
-            "browser_client_id",
-            "browser_kind",
-            "browser_exe_name",
-            "favicon_url",
-            "web_source",
-        ],
-    ),
-    (
         "export.groupClassification",
         &["category", "category_id", "category_color"],
     ),
     ("export.groupAnalysis", &["local_week", "local_month"]),
-    (
-        "export.groupAudit",
-        &["source_key", "source_name", "created_at", "updated_at"],
-    ),
+    ("export.groupAudit", &["source_key", "source_name"]),
 ];
 
 #[derive(Clone, Copy, PartialEq)]

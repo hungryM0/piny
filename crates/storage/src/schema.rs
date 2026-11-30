@@ -46,6 +46,8 @@ pub const POMODORO_COMPLETIONS_MIGRATION_VERSION: i64 = 24;
 pub const FREE_FOCUS_MIGRATION_VERSION: i64 = 25;
 pub const REMINDER_IDENTITY_MIGRATION_VERSION: i64 = 26;
 pub const FOCUS_HISTORY_VERSION: i64 = 27;
+pub const WEB_RECORDING_RETIREMENT_VERSION: i64 = 28;
+pub const WEB_RECORDING_RETIREMENT_DESCRIPTION: &str = "retire_web_recording";
 pub const REMINDER_IDENTITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS tool_reminder_identities (
  reminder_id INTEGER PRIMARY KEY REFERENCES tool_reminders(id) ON DELETE CASCADE,
@@ -1333,6 +1335,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: FOCUS_HISTORY_VERSION,
             description: "record focus task history",
             sql: include_str!("focus_history.sql"),
+        },
+        Migration {
+            version: WEB_RECORDING_RETIREMENT_VERSION,
+            description: WEB_RECORDING_RETIREMENT_DESCRIPTION,
+            sql: include_str!("web_recording_retirement.sql"),
         },
     ]
 }

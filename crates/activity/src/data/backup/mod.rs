@@ -1,5 +1,6 @@
 pub mod import_data;
-pub mod merge;
+pub mod legacy_web;
+mod merge;
 pub mod prepared_source;
 pub mod records;
 pub mod snapshot;

@@ -11,9 +11,6 @@ pub(super) fn reads(client: &Client, requests: &Receiver<FromWindow>) -> Vec<u64
         if let FromWindow::Request(id, request) = message {
             match *request {
                 WindowRequest::Trends(_, _) => reads.push(id),
-                WindowRequest::HistoryModes(None) => {
-                    client.test_answer(id, Reply::HistoryModes(([0; 2], true)))
-                }
                 WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
                 _ => {}
             }
@@ -33,73 +30,8 @@ pub(super) fn trends(name: &str) -> Reply {
             daily: [(0, 60_000)].into(),
             color: 0x4285aa,
             custom_color: None,
-            favicon: None,
         }],
     })
-}
-
-#[gpui_kit::test]
-fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    for (enabled, expected) in [(true, SeriesKind::Web), (false, SeriesKind::App)] {
-        let (client, messages) = Client::test_connection();
-        client.navigation.set(super::MainNavigation {
-            data_detailed: true,
-            data_kind: SeriesKind::Web,
-            ..Default::default()
-        });
-        let (handle, page) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |win, cx| {
-                cx.new(|cx| super::DataPage::new(client.clone(), Default::default(), win, cx))
-            })
-            .unwrap()
-        });
-        let mode_request = || {
-            let mut mode = None;
-            for message in messages.try_iter() {
-                if let FromWindow::Request(id, query) = message {
-                    match *query {
-                        WindowRequest::HistoryModes(None) => mode = Some(id),
-                        WindowRequest::Trends(..) => {
-                            panic!("requested trends before checking web availability")
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            mode.unwrap()
-        };
-        cx.run_until_parked();
-        client.test_reject(mode_request(), RequestError::Busy);
-        cx.run_until_parked();
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click("retry", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        client.test_answer(mode_request(), Reply::HistoryModes(([0; 2], enabled)));
-        cx.run_until_parked();
-        let mut queries = 0;
-        for message in messages.try_iter() {
-            if let FromWindow::Request(id, query) = message
-                && let WindowRequest::Trends(_, kind) = *query
-            {
-                assert_eq!(kind, expected);
-                client.test_answer(id, trends("Fixture"));
-                queries += 1;
-            }
-        }
-        assert_eq!(queries, 2);
-        cx.run_until_parked();
-        assert!(reads(&client, &messages).is_empty());
-        cx.run_until_parked();
-        cx.update(|cx| {
-            assert!(page.read(cx).frame.as_ref().unwrap().request.detailed);
-            assert_eq!(page.read(cx).data_kind, expected);
-        });
-        assert_eq!(client.navigation.get().data_kind, SeriesKind::Web);
-    }
 }
 
 #[gpui_kit::test]
@@ -143,7 +75,6 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
         daily: [(0, 2_000)].into(),
         color: 0xd48e21,
         custom_color: None,
-        favicon: None,
     });
     client.test_answer(pending[0], Reply::Trends(data));
     cx.run_until_parked();

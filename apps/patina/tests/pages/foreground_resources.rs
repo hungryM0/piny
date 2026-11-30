@@ -40,7 +40,6 @@ fn prepare(path: &Path) -> Result<(), Error> {
     rt.block_on(async {
         let options = SqliteConnectOptions::new().filename(draft.path());
         let mut db = SqliteConnection::connect_with(&options).await?;
-        history_timeline::enable_web_history(&mut db).await?;
         let mut tx = db.begin().await?;
         sqlx::query("UPDATE settings SET value='0' WHERE key='tracking_paused'")
             .execute(&mut *tx)
@@ -54,23 +53,11 @@ fn prepare(path: &Path) -> Result<(), Error> {
             sqlx::query("INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES(?,?,1)")
                 .bind(&exe).bind(icon)
                 .execute(&mut *tx).await?;
-            let domain = format!("site{app:02}.example.org");
-            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#2050{app:02x}"/></svg>"##);
-            let url = format!("data:image/svg+xml;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, svg));
-            sqlx::query("INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES(?,?,0)")
-                .bind(&domain).bind(url)
-                .execute(&mut *tx).await?;
             for day in 0..90 {
                 let start = midnight - day * 86_400_000i64 + (80 + i64::from(app)*3)*60_000;
                 sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration)
                     VALUES(?,?,?,?,90000)")
                     .bind(&exe).bind(&name).bind(start).bind(start+90_000)
-                    .execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,
-                    browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
-                    VALUES('fixture','chromium','chrome.exe',?,?,?,?,30000,?,?)")
-                    .bind(&domain).bind(&domain).bind(start).bind(start+30_000)
-                    .bind(start).bind(start+30_000)
                     .execute(&mut *tx).await?;
             }
         }
@@ -164,12 +151,8 @@ impl Driver {
             marker,
         )?;
         self.event("ready",json!({"round":round,"label":label,"marker":marker,"clickMs":started.duration_since(self.start).as_secs_f64()*1000.,"headerMs":page.map(|_| title_ms),"contentMs":started.elapsed().as_secs_f64()*1000.}))?;
-        if self.capture_icons && matches!(label, "Apps" | "Web" | "Classification" | "Details") {
-            let item = if label == "Web" {
-                "example.org"
-            } else {
-                "Bench 00"
-            };
+        if self.capture_icons && matches!(label, "Classification" | "Details") {
+            let item = "Bench 00";
             let bounds = unsafe {
                 let root = self.ui.ElementFromHandle(self.hwnd)?;
                 let name = self
@@ -228,9 +211,7 @@ impl Driver {
             ("Data", "Overview", false, true),
             ("Overview", &format!("overview-trend-{today}"), true, false),
             ("Details", &format!("selection-trend-{today}"), true, false),
-            ("Classification", "Apps", false, true),
-            ("Apps", "Edit app name", false, false),
-            ("Web", "Search websites", false, false),
+            ("Classification", "Edit app name", false, true),
             ("Settings", "+ Activity hold time", false, true),
             ("About", "Not checked", false, true),
             ("Today", rank_marker, false, true),

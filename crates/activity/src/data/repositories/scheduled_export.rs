@@ -543,7 +543,7 @@ mod tests {
             local_time_minutes: 120,
             target_dir: "C:\\Exports".to_string(),
             format: ScheduledExportFormat::Csv,
-            selected_fields: vec!["url".to_string(), "record_type".to_string()],
+            selected_fields: vec!["window_title".to_string(), "record_type".to_string()],
             plan_generation: "generation-a".to_string(),
             schedule_anchor_at_ms: 100,
             updated_at_ms: 100,
@@ -585,7 +585,7 @@ mod tests {
         save_config(&pool, &config()).await.unwrap();
         let loaded = load_config(&pool).await.unwrap().unwrap();
         assert_eq!(loaded, config());
-        assert_eq!(loaded.selected_fields, vec!["url", "record_type"]);
+        assert_eq!(loaded.selected_fields, vec!["window_title", "record_type"]);
     }
 
     #[tokio::test]

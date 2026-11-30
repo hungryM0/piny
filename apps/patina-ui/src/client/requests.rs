@@ -21,15 +21,9 @@ impl Client {
         day: i64,
         app: Option<String>,
         titles: bool,
-        web: bool,
     ) -> impl Future<Output = Result<patina_activity_model::HistoryDay, RequestError>> + 'static
     {
-        self.request(WindowRequest::History {
-            day,
-            app,
-            titles,
-            web,
-        })
+        self.request(WindowRequest::History { day, app, titles })
     }
     pub(crate) fn recent(&self) -> impl Future<Output = Result<Recent, RequestError>> + 'static {
         self.request(WindowRequest::Recent)
@@ -89,34 +83,21 @@ impl Client {
     pub(crate) fn save_classification_rules(
         &self,
         app_rules: Vec<model::AppRule>,
-        web_draft: Option<model::WebsiteRuleDraft>,
         app_links: Vec<model::AppLinkEdit>,
         category_edits: Vec<model::CategoryEdit>,
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
         self.request(WindowRequest::SaveRules(
             app_rules,
-            web_draft,
             app_links,
             category_edits,
         ))
     }
-    pub(crate) fn delete_source(
+    pub(crate) fn delete_application(
         &self,
         identity: String,
-        web: bool,
         confirmed: Option<model::DeletionImpact>,
     ) -> impl Future<Output = Result<model::DeletionImpact, RequestError>> + 'static {
-        self.request(if web {
-            WindowRequest::DeleteWebsite(identity, confirmed)
-        } else {
-            WindowRequest::DeleteApplication(identity, confirmed)
-        })
-    }
-    pub(crate) fn classification_mode(
-        &self,
-        web: bool,
-    ) -> impl Future<Output = Result<(), RequestError>> + 'static {
-        self.request(WindowRequest::ClassificationMode(web))
+        self.request(WindowRequest::DeleteApplication(identity, confirmed))
     }
     pub(crate) fn preferences(
         &self,
@@ -144,7 +125,7 @@ impl Client {
     pub(crate) fn history_modes(
         &self,
         modes: Option<[u8; 2]>,
-    ) -> impl Future<Output = Result<([u8; 2], bool), RequestError>> + 'static {
+    ) -> impl Future<Output = Result<[u8; 2], RequestError>> + 'static {
         self.request(WindowRequest::HistoryModes(modes))
     }
     pub(crate) fn zoom(

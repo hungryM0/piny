@@ -423,7 +423,7 @@ impl Settings {
         cx.notify();
     }
     pub(crate) fn dirty(&self) -> bool {
-        self.saved != self.draft || self.services.invalid_port || self.write.is_some()
+        self.saved != self.draft || self.write.is_some()
     }
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let (Some(p), Some(old)) = (self.draft.clone(), self.saved.clone()) else {
@@ -432,7 +432,6 @@ impl Settings {
         if self.busy()
             || matches!(self.failure, Some(Failure::Load | Failure::Conflict))
             || !p.valid()
-            || self.services.invalid_port
         {
             return;
         }
@@ -485,10 +484,7 @@ impl Render for Settings {
         let busy = self.busy();
         let changed = self.dirty() && !busy;
         let needs_reload = matches!(self.failure, Some(Failure::Conflict | Failure::Load));
-        let can_apply = !needs_reload
-            && changed
-            && !self.services.invalid_port
-            && self.draft.as_ref().is_some_and(|p| p.valid());
+        let can_apply = !needs_reload && changed && self.draft.as_ref().is_some_and(|p| p.valid());
         let actions = page_actions()
             .when(self.write.is_some(), |row| {
                 row.child(save_status(tr("common.saving"), c))
@@ -815,9 +811,7 @@ impl Render for Settings {
         if let Some(picker) = &self.picker {
             shell = shell.child(self.scheme_dialog(picker, c, win, cx));
         }
-        if self.services.guide {
-            shell = shell.child(self.service_guide(c, win, cx));
-        }
+
         shell
     }
 }

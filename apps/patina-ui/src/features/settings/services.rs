@@ -3,8 +3,6 @@ use gpui_kit::base::input::{InputAccessibility, InputEvent, InputState};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Field {
-    Port,
-    WebToken,
     Url,
     Machine,
     RemoteToken,
@@ -14,85 +12,20 @@ use Field::*;
 impl Field {
     fn label(self) -> &'static str {
         match self {
-            Port => "settings.webActivityAddressLabel",
-            WebToken => "settings.webActivityTokenLabel",
             Url => "settings.remoteStatusBridgeUrlLabel",
             Machine => "settings.remoteStatusBridgeMachineIdLabel",
             RemoteToken => "settings.remoteStatusBridgeTokenLabel",
         }
     }
     fn secret(self) -> bool {
-        matches!(self, WebToken | Machine | RemoteToken)
+        matches!(self, Machine | RemoteToken)
     }
 }
-const FIELDS: [Field; 5] = [Port, WebToken, Url, Machine, RemoteToken];
-
-#[derive(IntoElement)]
-struct ServiceGuideSteps(WeakEntity<Settings>);
-
-impl RenderOnce for ServiceGuideSteps {
-    fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.0
-            .update(cx, |settings, cx| {
-                settings.service_guide_steps(settings.client.palette(win), cx)
-            })
-            .unwrap_or_else(|_| div())
-    }
-}
-
-fn store_badges(c: quietpro::Palette) -> Div {
-    use std::sync::{Arc, LazyLock};
-    static IMAGES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| {
-        [
-            (
-                ImageFormat::Png,
-                include_bytes!("../../../assets/store-badges/chrome-web-store.png").as_slice(),
-            ),
-            (
-                ImageFormat::Svg,
-                include_bytes!("../../../assets/store-badges/firefox-add-ons.svg").as_slice(),
-            ),
-            (
-                ImageFormat::Png,
-                include_bytes!("../../../assets/store-badges/edge-add-ons.png").as_slice(),
-            ),
-        ]
-        .map(|(format, bytes)| Arc::new(Image::from_bytes(format, bytes.to_vec())))
-    });
-    let mut row = div()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .py(px(4.));
-    for (index, (name, width, url)) in [
-        ("Chrome Web Store", 128., "https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"),
-        ("Firefox Add-ons", 104., "https://addons.mozilla.org/firefox/addon/patina-web-sync/"),
-        ("Microsoft Edge Add-ons", 136., "https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"),
-    ].into_iter().enumerate() {
-        row = row.child(gpui_kit::base::Button::new(name)
-            .accessibility_label(name)
-            .rounded(px(4.))
-            .cursor_pointer()
-                .border_1()
-                .border_color(transparent_black())
-                .focus_visible(move |s| s.border_color(c.secondary))
-            .child(img(IMAGES[index].clone()).w(px(width)).h(px(36.)))
-            .on_click(move |_, _, cx| cx.open_url(url)));
-    }
-    row
-}
+const FIELDS: [Field; 3] = [Url, Machine, RemoteToken];
 
 pub(super) struct ServiceFields {
-    inputs: [Entity<InputState>; 5],
-    revealed: [bool; 5],
-    pub(super) invalid_port: bool,
-    pub(super) guide: bool,
-    guide_focus: FocusHandle,
-    guide_title_focus: FocusHandle,
-    guide_trigger: FocusHandle,
+    inputs: [Entity<InputState>; 3],
+    revealed: [bool; 3],
 }
 
 impl ServiceFields {
@@ -118,14 +51,6 @@ impl ServiceFields {
                 let Some(p) = &mut s.draft else { return };
                 let value = input.read(cx).value().to_string();
                 match field {
-                    Port => {
-                        let port = value.parse::<u16>().ok().filter(|n| *n >= 1024);
-                        s.services.invalid_port = port.is_none();
-                        if let Some(port) = port {
-                            p.web.port = port;
-                        }
-                    }
-                    WebToken => p.web.token = value.trim().into(),
                     RemoteToken => p.remote.token = value.trim().into(),
                     Url => p.remote.url = value.trim().into(),
                     Machine => return,
@@ -137,12 +62,7 @@ impl ServiceFields {
         });
         Self {
             inputs,
-            revealed: [false; 5],
-            invalid_port: false,
-            guide: false,
-            guide_focus: cx.focus_handle(),
-            guide_title_focus: cx.focus_handle(),
-            guide_trigger: cx.focus_handle(),
+            revealed: [false; 3],
         }
     }
     pub(super) fn reset(
@@ -151,13 +71,9 @@ impl ServiceFields {
         win: &mut Window,
         cx: &mut Context<Settings>,
     ) {
-        self.invalid_port = false;
         self.revealed.fill(false);
-        self.guide = false;
         self.set_locale(p.locale, cx);
         for (field, value) in FIELDS.into_iter().zip([
-            p.web.port.to_string(),
-            p.web.token.clone(),
             p.remote.url.clone(),
             p.remote.machine_id.clone(),
             p.remote.token.clone(),
@@ -204,7 +120,6 @@ impl Settings {
         }
         let Some(p) = self.draft.as_mut() else { return };
         match field {
-            WebToken => p.web.token.clone_from(&token),
             RemoteToken => p.remote.token.clone_from(&token),
             _ => return,
         }
@@ -220,8 +135,6 @@ impl Settings {
         let idx = field as usize;
         let prefs = self.draft.as_ref().expect("settings loaded");
         let error = match field {
-            Port if self.services.invalid_port => Some("settings.servicePortInvalid"),
-            WebToken if prefs.web.token.is_empty() => Some("settings.serviceTokenRequired"),
             RemoteToken if prefs.remote.token.is_empty() => Some("settings.serviceTokenRequired"),
             _ => None,
         };
@@ -230,7 +143,7 @@ impl Settings {
                 .fixed_mask()
                 .disabled(self.busy())
                 .invalid(error.is_some());
-        if matches!(field, WebToken | RemoteToken) {
+        if field == RemoteToken {
             input = input.suffix(
                 IconControl::new(
                     SharedString::from(format!("generate-{idx}")),
@@ -322,312 +235,62 @@ impl Settings {
                 Icon::Server,
                 tr("settings.servicesTitle"),
             ));
-        let mut sections = div().flex().flex_col().gap(px(SECTION_GROUP_GAP));
-        for (web, enabled, title) in [
-            (true, p.web.enabled, "settings.webActivityTitle"),
-            (false, p.remote.enabled, "settings.remoteStatusBridgeTitle"),
-        ] {
-            let view = cx.weak_entity();
-            let switch = quietpro::switch_control(
-                title,
-                tr(title),
-                enabled,
-                !self.busy(),
-                c,
-                move |on, _, win, cx| {
-                    let _ = view.update(cx, |s, cx| {
-                        let Some(p) = s.draft.as_mut() else { return };
-                        let (field, empty) = if web {
-                            p.web.enabled = on;
-                            (WebToken, p.web.token.is_empty())
-                        } else {
-                            p.remote.enabled = on;
-                            (RemoteToken, p.remote.token.is_empty())
-                        };
-                        if on && empty {
-                            s.generate_token(field, false, win, cx);
-                        }
-                        if !on && web {
-                            s.services.invalid_port = false;
-                            s.services.guide = false;
-                            let port = s.draft.as_ref().unwrap().web.port;
-                            s.services.inputs[Port as usize]
-                                .update(cx, |i, cx| i.set_value(port.to_string(), win, cx));
-                        }
-                        cx.notify();
-                    });
-                },
-            );
-            let mut header = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(quietpro::group_heading(tr(title)).text_color(c.secondary));
-            if web && enabled {
-                header = header.child(
-                    gpui_kit::base::Button::new("sync-guide")
-                        .track_focus(&self.services.guide_trigger)
-                        .accessibility_label(tr("settings.webActivityHelpAction"))
-                        .group("sync-guide-badge")
-                        .h(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(gpui_kit::transparent_black())
-                        .cursor_pointer()
-                        .focus_visible(move |s| s.border_color(c.secondary))
-                        .child(
-                            quietpro::badge(tr("settings.webActivityHelpAction"), c)
-                                .id("sync-guide-badge-face")
-                                .group_hover("sync-guide-badge", move |s| s.bg(c.track))
-                                .group_active("sync-guide-badge", move |s| s.bg(c.track)),
-                        )
-                        .on_click(cx.listener(|s, _, win, cx| {
-                            s.services.guide = true;
-                            win.focus(&s.services.guide_title_focus, cx);
-                            cx.notify();
-                        })),
-                );
-            }
-            let mut group = div()
-                .flex()
-                .flex_col()
-                .gap(px(SUBHEADING_GAP))
-                .child(header.child(div().flex_1()).child(switch));
-            if enabled {
-                let left = self.service_field(if web { Port } else { Machine }, c, cx);
-                let right = self.service_field(if web { WebToken } else { RemoteToken }, c, cx);
-                let pair = if page_width >= px(680.) {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(left.flex_initial().w(relative(0.4)))
-                        .child(vertical_divider(c))
-                        .child(right.flex_1())
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(left)
-                        .child(line_above(right, c, 0.))
-                };
-                let mut card = settings_rows_card(c);
-                if web {
-                    card = card.child(pair);
-                } else {
-                    card = card
-                        .child(self.service_field(Url, c, cx))
-                        .child(line_above(pair, c, 0.));
-                }
-                group = group.child(card);
-            }
-            sections = sections.child(group);
-        }
-        panel.child(sections)
-    }
-
-    fn close_service_guide(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.services.guide = false;
-        win.focus(&self.services.guide_trigger, cx);
-        cx.notify();
-    }
-
-    fn service_guide_steps(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
-        let tr = |k| text(self.client.locale.get(), k);
-        let steps =
-            patina_i18n::localized_data(self.client.locale.get(), "settings.webActivityHelpSteps")
-                .expect("validated web sync guide");
-        let p = self.draft.as_ref().expect("settings loaded");
-        let mut list = div().flex().flex_col().flex_none().gap(px(12.));
-        for (index, step) in steps.as_array().expect("guide steps").iter().enumerate() {
-            let mut card = content_card(c.border, c.canvas)
-                .id(("web-sync-guide-step", index))
-                .role(Role::Group)
-                .accessibility_id(format!("web-sync-guide-step-{index}"))
-                .flex_none()
-                .gap(px(CARD_TITLE_GAP))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .min_w(px(24.))
-                                .h(px(20.))
-                                .px(px(4.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(c.border)
-                                .bg(c.panel)
-                                .text_color(c.secondary)
-                                .text_size(px(12.))
-                                .child((index + 1).to_string()),
-                        )
-                        .child(quietpro::group_heading(
-                            step["title"].as_str().unwrap().into(),
-                        )),
-                )
-                .child(
-                    label(step["description"].as_str().unwrap().into())
-                        .flex_none()
-                        .text_color(c.secondary),
-                );
-            if step["showStoreBadges"].as_bool() == Some(true) {
-                card = card.child(store_badges(c));
-            }
-            let details = step["details"].as_array().unwrap();
-            for (detail_index, detail) in details.iter().enumerate() {
-                let value = detail.as_str().or_else(|| detail["text"].as_str()).unwrap();
-                let mut line = div().flex().flex_wrap().items_center().gap(px(8.)).child(
-                    label(value.into())
-                        .text_size(px(12.))
-                        .text_color(c.secondary),
-                );
-                if let Some(links) = detail["links"].as_array() {
-                    for link in links {
-                        let url = link["href"].as_str().unwrap().to_owned();
-                        let name = link["label"].as_str().unwrap().to_owned();
-                        line = line.child(
-                            text_button(SharedString::from(url.clone()), name, c, true)
-                                .min_h(px(24.))
-                                .px(px(8.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        );
+        let title = "settings.remoteStatusBridgeTitle";
+        let enabled = p.remote.enabled;
+        let view = cx.weak_entity();
+        let switch = quietpro::switch_control(
+            title,
+            tr(title),
+            enabled,
+            !self.busy(),
+            c,
+            move |on, _, win, cx| {
+                let _ = view.update(cx, |s, cx| {
+                    let Some(p) = s.draft.as_mut() else { return };
+                    p.remote.enabled = on;
+                    let empty = p.remote.token.is_empty();
+                    if on && empty {
+                        s.generate_token(RemoteToken, false, win, cx);
                     }
-                }
-                if index == 0 && detail_index + 1 == details.len() {
-                    for (key, value) in [
-                        (
-                            "settings.webActivityHelpCopyPortAction",
-                            p.web.port.to_string(),
-                        ),
-                        (
-                            "settings.webActivityHelpCopyTokenAction",
-                            p.web.token.clone(),
-                        ),
-                    ] {
-                        line = line.child(
-                            text_button(key, tr(key), c, !value.is_empty())
-                                .accessibility_label(tr(key))
-                                .min_h(px(24.))
-                                .px(px(8.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                                    cx.emit(crate::windows::main::Feedback(text(
-                                        s.client.locale.get(),
-                                        "settings.webActivityHelpCopiedAction",
-                                    )));
-                                    cx.notify();
-                                })),
-                        );
-                    }
-                }
-                card = card.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .gap(px(8.))
-                        .child(div().text_color(c.secondary).child("•"))
-                        .child(line.flex_1().min_w_0()),
-                );
-            }
-            list = list.child(card);
-        }
-        list
-    }
 
-    pub(super) fn service_guide(
-        &self,
-        c: quietpro::Palette,
-        win: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let tr = |k| text(self.client.locale.get(), k);
-        let title = tr("settings.webActivityHelpTitle");
-        let content = quietpro::dialog_surface(c, win.viewport_size())
-            .id("web-sync-guide")
-            .role(Role::Group)
-            .accessibility_id("web-sync-guide-surface")
-            .max_w(px((f32::from(win.viewport_size().width) - 48.).min(760.)))
-            .gap(px(CARD_TITLE_GAP))
-            .on_key_down(cx.listener(|s, e: &KeyDownEvent, win, cx| {
-                if e.keystroke.key == "escape" {
-                    s.close_service_guide(win, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
+                    cx.notify();
+                });
+            },
+        );
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(quietpro::group_heading(tr(title)).text_color(c.secondary));
+
+        let mut group = div()
+            .flex()
+            .flex_col()
+            .gap(px(SUBHEADING_GAP))
+            .child(header.child(div().flex_1()).child(switch));
+        if enabled {
+            let left = self.service_field(Machine, c, cx);
+            let right = self.service_field(RemoteToken, c, cx);
+            let pair = if page_width >= px(680.) {
                 div()
                     .flex()
-                    .flex_none()
                     .items_center()
-                    .gap(px(8.))
-                    .child(
-                        heading(title.clone())
-                            .flex_1()
-                            .track_focus(&self.services.guide_title_focus),
-                    )
-                    .child(
-                        IconControl::new("close-sync-guide", tr("common.close"), Icon::X).action(
-                            c,
-                            cx.listener(|s, _, win, cx| s.close_service_guide(win, cx)),
-                        ),
-                    ),
-            )
-            .child(
+                    .gap(px(12.))
+                    .child(left.flex_initial().w(relative(0.4)))
+                    .child(vertical_divider(c))
+                    .child(right.flex_1())
+            } else {
                 div()
-                    .id("web-sync-guide-body")
-                    .role(Role::Group)
-                    .accessibility_id("web-sync-guide-body")
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .child(ServiceGuideSteps(cx.weak_entity()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .text_color(c.secondary)
-                            .font_weight(FontWeight::NORMAL)
-                            .children(tr("settings.webActivityHelpNote").lines().enumerate().map(
-                                |(i, line)| {
-                                    label(line.to_owned()).text_size(px(if i == 0 {
-                                        14.
-                                    } else {
-                                        12.
-                                    }))
-                                },
-                            )),
-                    ),
-            );
-        let view = cx.weak_entity();
-        quietpro::modal_dialog(
-            title,
-            self.services.guide_focus.clone(),
-            content,
-            move |win, cx| {
-                let _ = view.update(cx, |s, cx| s.close_service_guide(win, cx));
-            },
-            cx,
-        )
-        .close_on_escape(false)
-        .close_on_backdrop_press(true)
+                    .child(left)
+                    .child(line_above(right, c, 0.))
+            };
+            let card = settings_rows_card(c)
+                .child(self.service_field(Url, c, cx))
+                .child(line_above(pair, c, 0.));
+            group = group.child(card);
+        }
+        panel.child(group)
     }
 }

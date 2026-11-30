@@ -73,13 +73,12 @@ impl Classification {
     pub(super) fn matches_card(&self, card: &Card, query: &str) -> bool {
         query.is_empty()
             || card.matches_query(query)
-            || (!card.is_web()
-                && self.app_links().iter().any(|(member, parent)| {
-                    parent == &card.identity
-                        && self
-                            .name_rule(&format!("app:{member}"))
-                            .is_some_and(|m| m.matches_query(query))
-                }))
+            || self.app_links().iter().any(|(member, parent)| {
+                parent == &card.identity
+                    && self
+                        .name_rule(&format!("app:{member}"))
+                        .is_some_and(|m| m.matches_query(query))
+            })
     }
     pub(super) fn app_links(&self) -> BTreeMap<String, String> {
         let mut links = self
@@ -143,7 +142,7 @@ impl Classification {
             if self
                 .pending
                 .get(&key)
-                .and_then(Card::app_rule)
+                .map(Card::app_rule)
                 .is_some_and(|draft| self.rules.as_ref().is_some_and(|r| r.apps.contains(&draft)))
             {
                 self.pending.remove(&key);
@@ -175,30 +174,13 @@ impl Classification {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.client.locale.get();
-        let site = match &card.source {
-            card::Source::Web(site) if site.identity == site.domain => {
-                return label(card.identity.clone())
-                    .id("app-filename")
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c.secondary)
-                    .into_any_element();
-            }
-            card::Source::Web(site) => Some(site.clone()),
-            card::Source::App(_) => None,
-        };
-        let is_app = site.is_none();
-        let (popup_id, title) = if is_app {
-            ("app-links-popup", text(locale, "mapping.linkedApps"))
-        } else {
-            ("web-members-popup", text(locale, "mapping.webLinks"))
-        };
+        let title = text(locale, "mapping.linkedApps");
         let key = card.key.clone();
         let parent = card.identity.clone();
-        let focus = self.web_group_focus.get(&key).cloned();
+        let focus = self.app_members_focus.get(&key).cloned();
         let view = cx.weak_entity();
-        gpui_kit::base::Popover::new(popup_id)
-            .open(self.web_group.as_ref() == Some(&key))
+        gpui_kit::base::Popover::new("app-links-popup")
+            .open(self.app_members_open.as_ref() == Some(&key))
             .anchor(Anchor::TopLeft)
             .offset(px(4.))
             .trigger(
@@ -218,20 +200,17 @@ impl Classification {
                     .cursor_pointer()
                     .focus_visible(move |b| b.bg(c.track))
                     .child(label(parent.clone()).truncate())
-                    .when(
-                        !is_app || self.app_links().values().any(|p| p == &parent),
-                        |b| b.child(quietpro::glyph(Icon::ChevronDown, c.secondary).size(px(12.))),
-                    ),
+                    .when(self.app_links().values().any(|p| p == &parent), |b| {
+                        b.child(quietpro::glyph(Icon::ChevronDown, c.secondary).size(px(12.)))
+                    }),
             )
             .on_open_change(cx.listener(move |t, open: &bool, win, cx| {
                 t.finish_name(cx);
                 t.color_picker = None;
-                t.web_group = open.then(|| key.clone());
-                if is_app {
-                    t.adding_link = false;
-                    t.link_search
-                        .update(cx, |input, cx| input.set_value("", win, cx));
-                }
+                t.app_members_open = open.then(|| key.clone());
+                t.adding_link = false;
+                t.link_search
+                    .update(cx, |input, cx| input.set_value("", win, cx));
                 if !open
                     && !t.link_layout.pointer_down
                     && let Some(focus) = &focus
@@ -241,9 +220,8 @@ impl Classification {
                 cx.notify();
             }))
             .content(move |_, win, cx| {
-                view.update(cx, |t, cx| match &site {
-                    Some(site) => t.web_members(site, titles_enabled, c, cx),
-                    None => t.app_members(&parent, titles_enabled, c, win, cx),
+                view.update(cx, |t, cx| {
+                    t.app_members(&parent, titles_enabled, c, win, cx)
                 })
                 .unwrap_or_else(|_| div().into_any_element())
             })
@@ -471,7 +449,7 @@ impl Classification {
                             .disabled(self.busy)
                             .action(c, move |_, win, cx| {
                                 let _ = view.update(cx, |t, cx| {
-                                    if let Some(source) = t.web_group.clone() {
+                                    if let Some(source) = t.app_members_open.clone() {
                                         t.link_layout.regroup(
                                             &source,
                                             format!("app:{unlink_member}"),
@@ -479,7 +457,7 @@ impl Classification {
                                         );
                                     }
                                     t.set_app_link(&unlink_member, None, cx);
-                                    t.web_group = None;
+                                    t.app_members_open = None;
                                     win.focus(&t.focus, cx);
                                 });
                             }),

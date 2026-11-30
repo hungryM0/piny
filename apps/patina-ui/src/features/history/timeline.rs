@@ -413,15 +413,12 @@ impl History {
             .flex()
             .flex_col();
         let Some(day) = day else {
-            return rows.h(px(40. * 5.)).when(
-                self.error || (self.timeline_web && self.web_error),
-                |rows| {
-                    rows.child(label(text(
-                        self.client.locale.get(),
-                        "destinationDetail.dayError",
-                    )))
-                },
-            );
+            return rows.h(px(40. * 5.)).when(self.error, |rows| {
+                rows.child(label(text(
+                    self.client.locale.get(),
+                    "destinationDetail.dayError",
+                )))
+            });
         };
         let (left, right) = self.viewport(day);
         let lanes = lanes(day, left, right, self.timeline_categories);
@@ -644,8 +641,6 @@ impl History {
                     locale,
                     if self.timeline_categories {
                         "history.timelineCategoryLanes"
-                    } else if self.web || self.timeline_web {
-                        "history.timelineWebLanes"
                     } else {
                         "history.timelineAppLanes"
                     },
@@ -785,7 +780,6 @@ mod tests {
             timeline_merge_gap_ms: 180_000,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
-            favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
             category_hours: BTreeMap::new(),
@@ -846,7 +840,6 @@ mod tests {
             timeline_merge_gap_ms: 0,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
-            favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
             category_hours: BTreeMap::new(),
@@ -912,7 +905,7 @@ mod tests {
                 group_duration: 9000,
                 group_id: i as usize,
                 current: false,
-                titles: vec![(i * 10000, i * 10000 + 9000, format!("Title {i}"), None)],
+                titles: vec![(i * 10000, i * 10000 + 9000, format!("Title {i}"))],
             })
             .collect();
         let mut day = HistoryDay {
@@ -924,7 +917,6 @@ mod tests {
             timeline_merge_gap_ms: 0,
             colors: Default::default(),
             custom_colors: Default::default(),
-            favicons: Default::default(),
             hours: [0; 24],
             categories: Vec::new(),
             category_hours: Default::default(),

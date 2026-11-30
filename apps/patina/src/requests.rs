@@ -81,9 +81,7 @@ impl Dispatch {
             | WindowRequest::Storage(_)
             | WindowRequest::HistoryMinimum(..)
             | WindowRequest::Rules
-            | WindowRequest::ClassificationMode(_)
             | WindowRequest::DeleteApplication(..)
-            | WindowRequest::DeleteWebsite(..)
             | WindowRequest::SaveRules(..)
             | WindowRequest::Preferences
             | WindowRequest::LoginStatus
@@ -190,16 +188,10 @@ impl DesktopRequests {
                     .await
                     .map_err(activity_error)?,
             ),
-            WindowRequest::ClassificationMode(web) => {
+
+            WindowRequest::SaveRules(apps, links, categories) => {
                 self.classification
-                    .remember_classification_mode(web)
-                    .await
-                    .map_err(activity_error)?;
-                Reply::Done
-            }
-            WindowRequest::SaveRules(apps, websites, links, categories) => {
-                self.classification
-                    .save_classification_rules(apps, websites, links, categories)
+                    .save_classification_rules(apps, links, categories)
                     .await
                     .map_err(activity_error)?;
                 Reply::Done
@@ -212,14 +204,7 @@ impl DesktopRequests {
                     .map_err(activity_error)?;
                 Reply::Deletion(impact)
             }
-            WindowRequest::DeleteWebsite(identity, confirmed) => {
-                let impact = self
-                    .classification
-                    .delete_website(identity, confirmed)
-                    .await
-                    .map_err(activity_error)?;
-                Reply::Deletion(impact)
-            }
+
             WindowRequest::Preferences => {
                 Reply::Preferences(prefs.preferences().await.map_err(activity_error)?)
             }
@@ -265,19 +250,12 @@ impl DesktopRequests {
                     .read(|queries| async move { queries.trends(range, kind, locale).await })
                     .await?,
             ),
-            WindowRequest::History {
-                day,
-                app,
-                titles,
-                web,
-            } => {
+            WindowRequest::History { day, app, titles } => {
                 let last_sample = self.recording.last_successful_sample_ms();
                 Reply::History(
                     self.queries
                         .read(|queries| async move {
-                            queries
-                                .history_source(day, app, titles, web, locale, last_sample)
-                                .await
+                            queries.history(day, app, titles, locale, last_sample).await
                         })
                         .await?,
                 )

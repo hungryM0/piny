@@ -4,30 +4,15 @@ use gpui_kit::{
     AppContext, ScrollDelta, SharedString, TestAppContext, WindowOptions, point, px, size,
     test::TestWindowExt,
 };
-use patina_activity_model::{AppRule, WebsiteRuleDraft};
+use patina_activity_model::AppRule;
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
-use std::{sync::mpsc::Receiver, time::Duration};
+use std::sync::mpsc::Receiver;
 
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
 
-fn rules(web: bool) -> Reply {
-    let mut websites = WebsiteRuleDraft::default();
-    websites
-        .domains
-        .extend(["fast.example".into(), "slow.example".into()]);
-    websites.favicons.insert(
-        "fast.example".into(),
-        format!("data:image/png;base64,{PNG}"),
-    );
-    websites.favicons.insert(
-        "slow.example".into(),
-        "https://slow.example/icon.png".into(),
-    );
+fn rules() -> Reply {
     Reply::Rules(ClassificationRules {
-        web_enabled: true,
-        web_mode: web,
-        websites,
         titles_enabled: true,
         category_default_colors: Default::default(),
         category_color_overrides: Default::default(),
@@ -68,7 +53,7 @@ fn edit_controls_show_their_action_on_hover(cx: &mut TestAppContext) {
     cx.update_window(window, |_, win, cx| win.click("mapping.title", cx))
         .unwrap();
     cx.run_until_parked();
-    let Reply::Rules(mut data) = rules(false) else {
+    let Reply::Rules(mut data) = rules() else {
         unreachable!()
     };
     data.categories.push(("office".into(), "Office".into()));
@@ -109,7 +94,7 @@ fn edit_controls_show_their_action_on_hover(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
+fn app_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
@@ -120,7 +105,7 @@ fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
 
-    let Reply::Rules(mut data) = rules(false) else {
+    let Reply::Rules(mut data) = rules() else {
         unreachable!()
     };
     let names = ["a", "b-with-a-long-display-name", "c", "dd", "e"];
@@ -132,20 +117,10 @@ fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
             ..example.clone()
         })
         .into();
-    data.websites = WebsiteRuleDraft {
-        domains: names.map(|name| format!("{name}.com")).into(),
-        ..Default::default()
-    };
     let app_keys: Vec<_> = data
         .apps
         .iter()
         .map(|app| format!("app:{}", app.exe))
-        .collect();
-    let mut sites = data.websites.cards();
-    sites.sort_by(|a, b| a.name.cmp(&b.name));
-    let web_keys: Vec<_> = sites
-        .iter()
-        .map(|site| format!("web:{}", site.identity))
         .collect();
     client.test_answer(
         request(&requests, |r| matches!(r, WindowRequest::Rules)),
@@ -158,57 +133,47 @@ fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
 
-    for (mode, keys) in [app_keys, web_keys].iter().enumerate() {
-        if mode == 1 {
-            cx.update_window(window, |_, win, cx| {
-                win.render_frame(cx);
-                win.within("classification-object-mode")
-                    .click(("segment", 1usize), cx);
-            })
-            .unwrap();
-            cx.run_until_parked();
-        }
-        for width in [1080., 900.] {
-            cx.simulate_window_resize(window, size(px(width), px(720.)));
-            cx.update_window(window, |_, win, cx| {
-                win.render_frame(cx);
-                let list = win.find("rule-grid").bounds();
-                let half = (list.size.width - px(quietpro::APP_CARD_GAP)) / 2.;
-                for (i, key) in keys.iter().enumerate() {
-                    let card = win.find(SharedString::from(key.clone())).bounds();
-                    let left = if i % 2 == 0 {
-                        list.left()
-                    } else {
-                        list.right() - half
-                    };
-                    assert!((card.left() - left).abs() <= px(1.), "{key}: left edge");
-                    assert!(
-                        (card.size.width - half).abs() <= px(1.),
-                        "{key}: column width"
-                    );
-                }
-            })
-            .unwrap();
-            cx.simulate_window_resize(window, size(px(width), px(450.)));
-            cx.update_window(window, |_, win, cx| {
-                win.scroll(
-                    "rule-grid",
-                    ScrollDelta::Pixels(point(px(0.), px(-1000.))),
-                    cx,
+    let keys = app_keys;
+    for width in [1080., 900.] {
+        cx.simulate_window_resize(window, size(px(width), px(720.)));
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            let list = win.find("rule-grid").bounds();
+            let half = (list.size.width - px(quietpro::APP_CARD_GAP)) / 2.;
+            for (i, key) in keys.iter().enumerate() {
+                let card = win.find(SharedString::from(key.clone())).bounds();
+                let left = if i % 2 == 0 {
+                    list.left()
+                } else {
+                    list.right() - half
+                };
+                assert!((card.left() - left).abs() <= px(1.), "{key}: left edge");
+                assert!(
+                    (card.size.width - half).abs() <= px(1.),
+                    "{key}: column width"
                 );
-                let list = win.find("rule-grid").bounds();
-                let last = win.find(SharedString::from(keys[4].clone())).bounds();
-                let previous = win.find(SharedString::from(keys[2].clone())).bounds();
-                assert_eq!(last.top() - previous.bottom(), px(quietpro::APP_CARD_GAP));
-                assert_eq!(
-                    list.bottom() - last.bottom(),
-                    px(0.),
-                    "gap after {}",
-                    keys[4]
-                );
-            })
-            .unwrap();
-        }
+            }
+        })
+        .unwrap();
+        cx.simulate_window_resize(window, size(px(width), px(450.)));
+        cx.update_window(window, |_, win, cx| {
+            win.scroll(
+                "rule-grid",
+                ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+                cx,
+            );
+            let list = win.find("rule-grid").bounds();
+            let last = win.find(SharedString::from(keys[4].clone())).bounds();
+            let previous = win.find(SharedString::from(keys[2].clone())).bounds();
+            assert_eq!(last.top() - previous.bottom(), px(quietpro::APP_CARD_GAP));
+            assert_eq!(
+                list.bottom() - last.bottom(),
+                px(0.),
+                "gap after {}",
+                keys[4]
+            );
+        })
+        .unwrap();
     }
 }
 
@@ -241,7 +206,7 @@ fn large_catalog_only_builds_visible_cards_and_keeps_a_rename(cx: &mut TestAppCo
         (win, catalog.read(cx).0.clone())
     });
     cx.run_until_parked();
-    let Reply::Rules(mut data) = rules(false) else {
+    let Reply::Rules(mut data) = rules() else {
         unreachable!()
     };
     let sample = data.apps.pop().unwrap();
@@ -381,7 +346,7 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     let rules_read = || request(&requests, |r| matches!(r, WindowRequest::Rules));
     let icon_read = || request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
     click(cx, "mapping.title");
-    client.test_answer(rules_read(), rules(false));
+    client.test_answer(rules_read(), rules());
     cx.run_until_parked();
     let canceled = icon_read();
     assert!(has(cx, "today-ranking-panel"));
@@ -390,7 +355,7 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     cx.run_until_parked();
     assert!(!has(cx, "manage-categories"));
     click(cx, "mapping.title");
-    client.test_answer(rules_read(), rules(false));
+    client.test_answer(rules_read(), rules());
     cx.run_until_parked();
     assert!(has(cx, "today-ranking-panel"));
     client.test_answer(icon_read(), icons());
@@ -403,7 +368,7 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     cx.run_until_parked();
     assert!(has(cx, "manage-categories") && has(cx, "retry"));
     click(cx, "retry");
-    client.test_answer(rules_read(), rules(false));
+    client.test_answer(rules_read(), rules());
     cx.run_until_parked();
     client.test_answer(icon_read(), icons());
     cx.run_until_parked();
@@ -431,107 +396,4 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     }
     cx.run_until_parked();
     assert!(has(cx, "open-range"));
-}
-
-#[gpui_kit::test]
-fn classification_switch_publishes_prepared_icons_and_pins_late_web_results(
-    cx: &mut TestAppContext,
-) {
-    cx.update(gpui_kit::init);
-    let (client, requests) = Client::test_connection();
-    let (window, view) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-            cx.new(|cx| Classification::new(client.clone(), Default::default(), win, cx))
-        })
-        .unwrap()
-    });
-    let switch = |cx: &mut TestAppContext, index: usize| {
-        cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
-            win.within("classification-object-mode")
-                .click(("segment", index), cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        client.test_answer(
-            request(&requests, |r| {
-                matches!(r, WindowRequest::ClassificationMode(_))
-            }),
-            Reply::Done,
-        );
-    };
-    cx.run_until_parked();
-    let slow = "https://slow.example/icon.png";
-    let send = cx.update(|cx| view.update(cx, |p, _| p.cache.sites.pending(slow)));
-    client.test_answer(
-        request(&requests, |r| matches!(r, WindowRequest::Rules)),
-        rules(false),
-    );
-    cx.run_until_parked();
-    cx.update(|cx| assert!(!view.read(cx).ready_to_present()));
-    client.test_answer(
-        request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
-        icons(),
-    );
-    cx.run_until_parked();
-    let app = cx.update(|cx| view.read(cx).icons["Editor.EXE"].clone().unwrap());
-    assert!(app.prepared().unwrap().pixels.as_bytes(0).is_some());
-    switch(cx, 1);
-    cx.update(|cx| assert!(!view.read(cx).web));
-    switch(cx, 0);
-    cx.executor().advance_clock(Duration::from_millis(151));
-    cx.run_until_parked();
-    cx.update(|cx| assert!(!view.read(cx).web));
-    switch(cx, 1);
-    cx.executor().advance_clock(Duration::from_millis(151));
-    cx.run_until_parked();
-    cx.update(|cx| {
-        let page = view.read(cx);
-        assert!(page.web && page.icons[slow].is_none());
-        assert!(
-            page.icons.values().flatten().any(|i| i
-                .prepared()
-                .unwrap()
-                .pixels
-                .as_bytes(0)
-                .is_some())
-        );
-    });
-    assert!(send.send(Some(app.clone())).is_ok());
-    cx.update(|cx| view.update(cx, |p, cx| p.reload(cx)));
-    client.test_answer(
-        request(&requests, |r| matches!(r, WindowRequest::Rules)),
-        rules(true),
-    );
-    cx.run_until_parked();
-    cx.update(|cx| assert!(view.read(cx).icons[slow].is_none()));
-    switch(cx, 0);
-    client.test_answer(
-        request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
-        icons(),
-    );
-    cx.run_until_parked();
-    cx.update(|cx| {
-        assert!(Arc::ptr_eq(
-            &view.read(cx).icons["Editor.EXE"]
-                .as_ref()
-                .unwrap()
-                .prepared()
-                .unwrap()
-                .pixels,
-            &app.prepared().unwrap().pixels
-        ))
-    });
-    switch(cx, 1);
-    cx.update(|cx| {
-        assert!(Arc::ptr_eq(
-            &view.read(cx).icons[slow]
-                .as_ref()
-                .unwrap()
-                .prepared()
-                .unwrap()
-                .pixels,
-            &app.prepared().unwrap().pixels
-        ))
-    });
 }

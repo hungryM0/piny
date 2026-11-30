@@ -8,7 +8,6 @@ mod links;
 mod presentation;
 use presentation::CardIcons;
 pub(crate) use presentation::ClassificationCache;
-mod web;
 
 use crate::features::source_icon::cache::SourceIcon;
 use crate::{
@@ -34,6 +33,8 @@ pub(crate) struct Classification {
     icons: Rc<CardIcons>,
     saved_reload: bool,
     pending: BTreeMap<String, Card>,
+    app_members_open: Option<String>,
+    app_members_focus: BTreeMap<String, FocusHandle>,
     search: Entity<InputState>,
     editing_name: Option<String>,
     rename_focus: BTreeMap<String, FocusHandle>,
@@ -55,10 +56,6 @@ pub(crate) struct Classification {
     color_format: usize,
 
     name: Entity<InputState>,
-    web: bool,
-    web_draft: Option<patina_activity_model::WebsiteRuleDraft>,
-    web_group: Option<String>,
-    web_group_focus: BTreeMap<String, FocusHandle>,
     link_edits: BTreeMap<String, patina_activity_model::AppLinkEdit>,
     adding_link: bool,
     link_layout: layout::LinkLayout,
@@ -66,9 +63,6 @@ pub(crate) struct Classification {
     virtual_scroll: UniformListScrollHandle,
     viewport_height: Pixels,
     link_search: Entity<InputState>,
-    requested_web: Option<bool>,
-    search_web: Option<bool>,
-    mode_focus: [FocusHandle; 2],
     filter: usize,
     filter_focus: [FocusHandle; 4],
     busy: bool,
@@ -164,6 +158,8 @@ impl Classification {
             icons: Rc::default(),
             saved_reload: false,
             pending: BTreeMap::new(),
+            app_members_open: None,
+            app_members_focus: BTreeMap::new(),
             search,
             editing_name: None,
             rename_focus: BTreeMap::new(),
@@ -184,10 +180,6 @@ impl Classification {
             color_focus: BTreeMap::new(),
             color_format: 0,
             name,
-            web: false,
-            web_draft: None,
-            web_group: None,
-            web_group_focus: BTreeMap::new(),
             link_edits: BTreeMap::new(),
             adding_link: false,
             link_layout: layout::LinkLayout::default(),
@@ -195,9 +187,6 @@ impl Classification {
             virtual_scroll,
             viewport_height: win.viewport_size().height,
             link_search,
-            requested_web: None,
-            search_web: None,
-            mode_focus: std::array::from_fn(|_| cx.focus_handle()),
             filter: 0,
             filter_focus: std::array::from_fn(|_| cx.focus_handle()),
             busy: false,
@@ -220,7 +209,6 @@ impl Classification {
                 .iter()
                 .cloned()
                 .map(Card::from)
-                .chain(self.websites().into_iter().map(Card::from))
                 .find(|card| card.key == key)
         })
     }
@@ -264,23 +252,14 @@ impl Classification {
         if self.saved_reload {
             return false;
         }
-        let mut websites = self.website_draft();
-        if let Some(key) = &self.editing_name
-            && let Some(mut rule) = self.name_rule(key).and_then(|card| card.web_rule())
-            && let Some(draft) = &mut websites
-        {
-            rule.name = self.name.read(cx).value().trim().into();
-            draft.assign(&rule);
-        }
-        websites.is_some_and(|d| d.dirty())
-            || !self.link_edits.is_empty()
+        !self.link_edits.is_empty()
             || self.rules.as_ref().is_some_and(|rules| {
                 rules.apps.iter().any(|saved| {
                     let key = format!("app:{}", saved.exe);
                     let mut draft = self
                         .pending
                         .get(&key)
-                        .and_then(Card::app_rule)
+                        .map(Card::app_rule)
                         .unwrap_or_else(|| saved.clone());
                     if self.editing_name.as_ref() == Some(&key) {
                         draft.name = self.name.read(cx).value().trim().into();
@@ -322,9 +301,8 @@ impl Classification {
             self.pending
                 .values()
                 .map(|a| self.effective_rule(a))
-                .filter_map(|a| a.app_rule())
+                .map(|a| a.app_rule())
                 .collect(),
-            self.website_draft(),
             self.link_edits.values().cloned().collect(),
             self.category_edits.values().cloned().collect(),
         );
@@ -374,11 +352,9 @@ impl Classification {
         } else {
             None
         };
-        let (identity, web) = match &rule.source {
-            card::Source::App(app) => (app.exe.clone(), false),
-            card::Source::Web(site) => (site.identity.clone(), true),
-        };
-        let request = self.client.delete_source(identity, web, confirmed);
+        let request = self
+            .client
+            .delete_application(rule.identity.clone(), confirmed);
         self.busy = true;
         self.delete_failed = false;
         cx.spawn_in(win, async move |view, cx| {
@@ -421,8 +397,7 @@ impl Render for Classification {
                     .control_size(ControlSize::Large)
                     .on_click(cx.listener(|t, _, _, cx| {
                         t.pending.clear();
-                        t.web_draft = None;
-                        t.web_group = None;
+                        t.app_members_open = None;
                         t.link_edits.clear();
                         t.category_edits.clear();
                         t.editing_name = None;
@@ -470,46 +445,22 @@ impl Render for Classification {
                     .on_click(cx.listener(|t, _, _, cx| t.reload(cx))),
             );
         }
-        if self.search_web != Some(self.web) {
-            self.search_web = Some(self.web);
-            let hint = tr(if self.web {
-                "mapping.webSearchPlaceholder"
-            } else {
-                "mapping.appSearchPlaceholder"
-            });
-            self.search.update(cx, |input, cx| {
-                input.set_accessibility(
-                    InputAccessibility::new(Some(Role::TextInput))
-                        .with_label(Some(hint.clone().into())),
-                );
-                input.set_placeholder(hint, win, cx);
-            });
-        }
+
         let Some(rules) = &self.rules else {
             return body;
         };
         let app_links = self.app_links();
-        let cards: Vec<_> = if self.web {
-            self.websites().into_iter().map(Card::from).collect()
-        } else {
-            rules
-                .apps
-                .iter()
-                .filter(|r| !app_links.contains_key(&r.exe))
-                .cloned()
-                .map(Card::from)
-                .collect()
-        };
+        let cards: Vec<_> = rules
+            .apps
+            .iter()
+            .filter(|r| !app_links.contains_key(&r.exe))
+            .cloned()
+            .map(Card::from)
+            .collect();
         let categories = self.categories();
         let apps: Vec<_> = cards
             .into_iter()
-            .map(|a| {
-                self.effective_rule(if a.is_web() {
-                    &a
-                } else {
-                    self.pending.get(&a.key).unwrap_or(&a)
-                })
-            })
+            .map(|a| self.effective_rule(self.pending.get(&a.key).unwrap_or(&a)))
             .collect();
         let total = apps.iter().filter(|a| a.track).count();
         let unclassified = apps
@@ -595,49 +546,6 @@ impl Render for Classification {
             .child(category_dropdown),
         );
         tools = tools.child(div().flex_1());
-        if rules.web_enabled {
-            let view = cx.weak_entity();
-            tools = tools.child(quietpro::segmented_with_medium_labels(
-                ("classification-object-mode", tr("mapping.title")),
-                [
-                    (
-                        false,
-                        tr("mapping.objectModeApp"),
-                        None,
-                        self.mode_focus[0].clone(),
-                    ),
-                    (
-                        true,
-                        tr("mapping.objectModeWeb"),
-                        None,
-                        self.mode_focus[1].clone(),
-                    ),
-                ],
-                quietpro::SegmentSelection {
-                    displayed: self.web,
-                    requested: self.cache.web,
-                },
-                !self.busy,
-                c,
-                ControlSize::Medium,
-                move |web, _, cx| {
-                    let _ = view.update(cx, |t, cx| {
-                        t.finish_name(cx);
-                        t.color_picker = None;
-                        t.requested_web = Some(web);
-                        t.cache.web = web;
-                        t.web_group = None;
-                        let write = t.client.classification_mode(web);
-                        cx.spawn(async move |_, _| {
-                            let _ = write.await;
-                        })
-                        .detach();
-                        t.prepare_panel(cx);
-                        cx.notify();
-                    });
-                },
-            ));
-        }
         tools = tools.child(
             text_button(
                 "manage-categories",
@@ -674,18 +582,13 @@ impl Render for Classification {
                 .then(a.identity.cmp(&b.identity))
         });
         if visible.is_empty() {
-            grid = grid.child(label(tr(if self.web {
-                "mapping.webEmptyState"
-            } else {
-                "mapping.emptyState"
-            })));
+            grid = grid.child(label(tr("mapping.emptyState")));
         }
         let (slots, focus) = self.link_layout.arrange(
             visible.iter().map(|a| a.key.clone()).collect(),
-            self.web_group.as_deref(),
+            self.app_members_open.as_deref(),
             format!(
-                "{}:{}:{:?}:{}:{:?}",
-                self.web,
+                "{}:{:?}:{}:{:?}",
                 self.filter,
                 self.category_filter,
                 query,
@@ -768,11 +671,7 @@ impl Render for Classification {
                     .child(grid.test_support()),
             );
         if let Some(target) = &self.deleting {
-            let delete_label = if target.is_web() {
-                "mapping.deleteWebRecords"
-            } else {
-                "mapping.deleteAppRecords"
-            };
+            let delete_label = "mapping.deleteAppRecords";
             let mut scope = div()
                 .id("deletion-scope")
                 .max_h(px(220.))
@@ -895,6 +794,9 @@ impl Render for Classification {
 impl gpui_kit::EventEmitter<crate::windows::main::Saved> for Classification {}
 
 impl Classification {
+    fn card_icon(&self, card: &Card) -> Option<&SourceIcon> {
+        self.icons.get(&card.identity.to_lowercase())?.as_ref()
+    }
     fn rule_card(
         &mut self,
         a: &Rc<Card>,
@@ -905,16 +807,11 @@ impl Classification {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let c = self.client.palette(win);
-        if let card::Source::Web(site) = &a.source
-            && let Some(src) = &site.favicon
-            && !self.icons.contains_key(src)
-        {
-            Rc::make_mut(&mut self.icons).insert(src.clone(), self.cache.sites.get(src));
-        }
+
         let locale = self.client.locale.get();
         let tr = |k| text(locale, k);
         let titles_enabled = self.rules.as_ref().is_some_and(|r| r.titles_enabled);
-        self.web_group_focus
+        self.app_members_focus
             .entry(a.key.clone())
             .or_insert_with(|| cx.focus_handle());
         self.delete_focus
@@ -976,11 +873,7 @@ impl Classification {
         let display_color = color_picker::parse_hex(&a.color).unwrap_or(default_color);
         let track = draft.clone();
         let titles = draft.clone();
-        let fallback_icon = if a.is_web() {
-            Icon::Globe
-        } else {
-            Icon::AppWindow
-        };
+        let fallback_icon = Icon::AppWindow;
         let icon = quietpro::app_icon_frame(display_color, c).child(
             match self.card_icon(a).and_then(|i| i.raster()) {
                 Some(image) => div()
@@ -1044,11 +937,7 @@ impl Classification {
                     .child(
                         quietpro::IconControl::new(
                             "rename",
-                            tr(if a.is_web() {
-                                "mapping.editWebDomainName"
-                            } else {
-                                "mapping.editAppName"
-                            }),
+                            tr("mapping.editAppName"),
                             Icon::PencilLine,
                         )
                         .with_tooltip()
@@ -1064,14 +953,7 @@ impl Classification {
                                     .name
                                     .clone();
                                 t.editing_name = Some(name_action.key.clone());
-                                let label = text(
-                                    t.client.locale.get(),
-                                    if name_action.is_web() {
-                                        "mapping.editWebDomainName"
-                                    } else {
-                                        "mapping.editAppName"
-                                    },
-                                );
+                                let label = text(t.client.locale.get(), "mapping.editAppName");
                                 t.name.update(cx, |input, cx| {
                                     input.set_accessibility(
                                         InputAccessibility::new(Some(Role::TextInput))
@@ -1093,7 +975,7 @@ impl Classification {
                     .min_w_0()
                     .gap(px(8.))
                     .child(self.identity_control(a, titles_enabled, c, cx))
-                    .when(!a.track && !a.tracking_mixed(), |d| {
+                    .when(!a.track, |d| {
                         d.child(
                             label(tr("mapping.noStats"))
                                 .flex_none()
@@ -1195,9 +1077,7 @@ impl Classification {
                     } else {
                         "mapping.globalTitleDisabled"
                     }),
-                    if a.titles_mixed() {
-                        Icon::Minus
-                    } else if a.titles {
+                    if a.titles {
                         Icon::Captions
                     } else {
                         Icon::CaptionsOff
@@ -1205,7 +1085,7 @@ impl Classification {
                 )
                 .with_tooltip()
                 .disabled(self.busy || !titles_enabled)
-                .mixed_toggle(c, a.titles, a.titles_mixed(), {
+                .toggle(c, a.titles, {
                     let view = cx.weak_entity();
                     move |_, _, _, cx| {
                         let _ = view.update(cx, |t, cx| {
@@ -1223,17 +1103,11 @@ impl Classification {
                 quietpro::IconControl::new(
                     "tracking-policy",
                     tr("mapping.excludeStats"),
-                    if a.tracking_mixed() {
-                        Icon::Minus
-                    } else if a.track {
-                        Icon::ListX
-                    } else {
-                        Icon::ListPlus
-                    },
+                    if a.track { Icon::ListX } else { Icon::ListPlus },
                 )
                 .with_tooltip()
                 .disabled(self.busy)
-                .mixed_toggle(c, !a.track, a.tracking_mixed(), {
+                .toggle(c, !a.track, {
                     let view = cx.weak_entity();
                     move |_, _, _, cx| {
                         let _ = view.update(cx, |t, cx| {
@@ -1246,15 +1120,10 @@ impl Classification {
                     }
                 }),
             )
-            .child(self.merge_control(a, c, cx))
             .child(
                 quietpro::IconControl::new(
                     "delete-records",
-                    tr(if a.is_web() {
-                        "mapping.deleteWebRecords"
-                    } else {
-                        "mapping.deleteAppRecords"
-                    }),
+                    tr("mapping.deleteAppRecords"),
                     Icon::Trash,
                 )
                 .track_focus(&self.delete_focus[&a.key])

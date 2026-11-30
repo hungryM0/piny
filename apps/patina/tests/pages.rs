@@ -6,8 +6,6 @@ mod children;
 mod classification_color;
 #[path = "pages/classification_delete.rs"]
 mod classification_delete;
-#[path = "pages/classification_web.rs"]
-mod classification_web;
 #[path = "pages/data_range.rs"]
 mod data_range;
 #[path = "../../../crates/test-support/windows.rs"]
@@ -585,7 +583,6 @@ fn history_navigation() -> Result<(), Error> {
         .build()?;
     rt.block_on(async{
         let mut c=SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(db)).await?;
-        history_timeline::enable_web_history(&mut c).await?;
         sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES ('min_session_secs','60')").execute(&mut c).await?;
         sqlx::query("INSERT INTO session_title_samples(session_id,title,start_time,end_time) SELECT id,'Design fixture',?,? FROM sessions WHERE exe_name='studio.exe'").bind(midnight).bind(midnight+120000).execute(&mut c).await?;
         sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES('brief.exe','Brief',?,?,30000)").bind(midnight+71*60000).bind(midnight+71*60000+30000).execute(&mut c).await?;
@@ -666,8 +663,7 @@ fn history_navigation() -> Result<(), Error> {
     click(hwnd, "Next day")?;
     wait("today date", || named(hwnd, &date))?;
     click(hwnd, "Currently showing Apps; switch to Categories")?;
-    click(hwnd, "Currently showing Categories; switch to Web")?;
-    click(hwnd, "Currently showing Web; switch to Apps")?;
+    click(hwnd, "Currently showing Categories; switch to Apps")?;
     history_timeline::check_zoom(hwnd)?;
     click(hwnd, "Open timeline")?;
     history_timeline::check_records(hwnd)?;
@@ -750,14 +746,6 @@ fn data_navigation() -> Result<(), Error> {
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
     seed(&db)?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let mut conn =
-                SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(db)).await?;
-            history_timeline::enable_web_history(&mut conn).await
-        })?;
     let mut host = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
@@ -869,8 +857,6 @@ fn data_navigation() -> Result<(), Error> {
     select_segment(hwnd, "Categories")?;
     press(hwnd, "Office")?;
     wait("category total", || named(hwnd, "Total ･ 20m"))?;
-    select_segment(hwnd, "Web")?;
-    wait("empty websites", || named(hwnd, "Total ･ 0s"))?;
     select_segment(hwnd, "Apps")?;
     press(hwnd, "Studio")?;
     history_timeline::open_icon_details(hwnd, "Studio")?;

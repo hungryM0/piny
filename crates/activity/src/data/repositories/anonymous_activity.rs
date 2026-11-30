@@ -13,36 +13,27 @@ pub struct AnonymousActivityRecord {
     pub is_web: bool,
 }
 
-pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<bool, sqlx::Error> {
+pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     super::sessions::end_active_sessions_tx(&mut tx, now_ms).await?;
-    let active: Option<(String, i64, bool)> = sqlx::query_as(
-        "SELECT id, observed_until, is_web FROM anonymous_activity WHERE end_time IS NULL",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some((id, observed_until, previous_web)) = active {
+    let active: Option<(String, i64)> =
+        sqlx::query_as("SELECT id, observed_until FROM anonymous_activity WHERE end_time IS NULL")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((id, observed_until)) = active {
         if now_ms < observed_until {
             return Ok(false);
         }
-        if previous_web == is_web {
-            sqlx::query("UPDATE anonymous_activity SET observed_until = ? WHERE id = ?")
-                .bind(now_ms)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(false);
-        }
-        sqlx::query("UPDATE anonymous_activity SET end_time = ?, observed_until = ? WHERE id = ?")
-            .bind(now_ms)
+        sqlx::query("UPDATE anonymous_activity SET observed_until = ? WHERE id = ?")
             .bind(now_ms)
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
+        return Ok(false);
     }
-    sqlx::query("INSERT INTO anonymous_activity (id, start_time, observed_until, is_web) VALUES (?, ?, ?, ?)")
-        .bind(uuid::Uuid::new_v4().to_string()).bind(now_ms).bind(now_ms).bind(is_web)
+    sqlx::query("INSERT INTO anonymous_activity (id, start_time, observed_until, is_web) VALUES (?, ?, ?, 0)")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(now_ms).bind(now_ms)
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(true)
@@ -62,21 +53,6 @@ pub async fn seal_tx(
     let result = sqlx::query(
         "UPDATE anonymous_activity SET end_time = MAX(start_time, ?),
          observed_until = MAX(start_time, ?) WHERE end_time IS NULL",
-    )
-    .bind(cutoff_ms)
-    .bind(cutoff_ms)
-    .execute(&mut **tx)
-    .await?;
-    Ok(result.rows_affected() != 0)
-}
-
-pub async fn seal_web_tx(
-    tx: &mut sqlx::Transaction<'_, Sqlite>,
-    cutoff_ms: i64,
-) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE anonymous_activity SET end_time = MAX(start_time, ?),
-         observed_until = MAX(start_time, ?) WHERE end_time IS NULL AND is_web = 1",
     )
     .bind(cutoff_ms)
     .bind(cutoff_ms)
@@ -192,9 +168,9 @@ mod tests {
     #[tokio::test]
     async fn anonymous_heartbeats_do_not_accumulate_projection_dirty_ranges() {
         let pool = setup().await;
-        observe(&pool, 0, false).await.unwrap();
+        observe(&pool, 0).await.unwrap();
         for now in 1..100 {
-            observe(&pool, now * 1000, false).await.unwrap();
+            observe(&pool, now * 1000).await.unwrap();
         }
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM activity_summary_dirty_ranges")
             .fetch_one(&pool)
@@ -210,65 +186,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn settings_stop_anonymous_activity_without_erasing_or_disabling_other_app_time() {
-        use super::super::app_settings::{commit_app_setting_mutations, AppSettingMutation};
-        let pool = setup().await;
-        observe(&pool, 1000, true).await.unwrap();
-        commit_app_setting_mutations(
-            &pool,
-            &[AppSettingMutation {
-                key: "web_activity_enabled".into(),
-                value: "false".into(),
-            }],
-        )
-        .await
-        .unwrap();
-        let active: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM anonymous_activity WHERE end_time IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(active, 0);
-        observe(&pool, 2000, false).await.unwrap();
-        commit_app_setting_mutations(
-            &pool,
-            &[AppSettingMutation {
-                key: "web_activity_enabled".into(),
-                value: "false".into(),
-            }],
-        )
-        .await
-        .unwrap();
-        let active: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM anonymous_activity WHERE end_time IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            active, 1,
-            "web settings do not stop native anonymous app activity"
-        );
-        commit_app_setting_mutations(
-            &pool,
-            &[AppSettingMutation {
-                key: "tracking_paused".into(),
-                value: "true".into(),
-            }],
-        )
-        .await
-        .unwrap();
-        let counts: (i64, i64) =
-            sqlx::query_as("SELECT COUNT(*), SUM(end_time IS NULL) FROM anonymous_activity")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(counts, (2, 0));
-    }
-
-    #[tokio::test]
     async fn anonymous_backup_merge_is_idempotent_and_keeps_current_conflicts() {
         let pool = setup().await;
-        observe(&pool, 1_000, true).await.unwrap();
+        observe(&pool, 1_000).await.unwrap();
         seal(&pool, 5_000).await.unwrap();
         let mut saved = read_range(&pool, 0, 10_000).await.unwrap();
         saved[0].end_time = Some(9_000);
@@ -300,7 +220,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(observe(&pool, 1_000, false).await.is_err());
+        assert!(observe(&pool, 1_000).await.is_err());
         let end: Option<i64> = sqlx::query_scalar("SELECT end_time FROM sessions LIMIT 1")
             .fetch_one(&pool)
             .await
@@ -316,42 +236,14 @@ mod tests {
     #[tokio::test]
     async fn anonymous_sources_share_one_interval_without_retaining_identity() {
         let pool = setup().await;
-        assert!(observe(&pool, 1_000, false).await.unwrap());
-        assert!(!observe(&pool, 5_000, false).await.unwrap());
-        assert!(!observe(&pool, 4_000, false).await.unwrap());
+        assert!(observe(&pool, 1_000).await.unwrap());
+        assert!(!observe(&pool, 5_000).await.unwrap());
+        assert!(!observe(&pool, 4_000).await.unwrap());
         seal(&pool, 10_000).await.unwrap();
         let records = read_range(&pool, 0, 20_000).await.unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].end_time, Some(10_000));
         assert_eq!(records[0].start_time, 1_000);
-    }
-
-    #[tokio::test]
-    async fn web_subset_and_idle_boundaries_preserve_total_time() {
-        let pool = setup().await;
-        observe(&pool, 0, false).await.unwrap();
-        observe(&pool, 5_000, true).await.unwrap();
-        observe(&pool, 8_000, true).await.unwrap();
-        seal(&pool, 10_000).await.unwrap();
-        observe(&pool, 20_000, false).await.unwrap();
-        observe(&pool, 25_000, false).await.unwrap();
-        seal_interrupted(&pool, 30_000).await.unwrap();
-        let rows = read_range(&pool, 0, 40_000).await.unwrap();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(
-            rows.iter()
-                .map(|row| row.end_time.unwrap() - row.start_time)
-                .sum::<i64>(),
-            15_000
-        );
-        assert_eq!(
-            rows.iter()
-                .filter(|row| row.is_web)
-                .map(|row| row.end_time.unwrap() - row.start_time)
-                .sum::<i64>(),
-            5_000
-        );
-        assert_eq!(rows[2].end_time, Some(25_000));
     }
 
     #[tokio::test]
@@ -382,7 +274,7 @@ mod tests {
     #[tokio::test]
     async fn retroactive_idle_cutoff_never_creates_a_negative_interval() {
         let pool = setup().await;
-        observe(&pool, 1_000, false).await.unwrap();
+        observe(&pool, 1_000).await.unwrap();
         seal(&pool, 0).await.unwrap();
         assert!(read_range(&pool, 0, 10_000).await.unwrap().is_empty());
     }

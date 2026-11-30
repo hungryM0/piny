@@ -65,7 +65,6 @@ Windows 登录自启的日常回归用自动化测试验证启动项迁移、系
 ```sh
 cargo test-headless --locked
 cargo test --locked -p quietpro --features test-support --test headless
-cargo test --locked -p patina-activity --test contracts services::web_sync_guide_data_is_localized_and_preserves_actions -- --exact
 cargo test --locked -p patina --features native-tests --test pages storage::settings_webdav_layout -- --ignored --exact --test-threads=1
 cargo test --locked -p patina --features native-tests --test lifecycle -- --ignored --test-threads=1
 cargo test --locked -p quietpro --features native-tests --test controls accessible_controls -- --ignored --exact --test-threads=1

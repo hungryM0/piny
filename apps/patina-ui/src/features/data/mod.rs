@@ -44,29 +44,27 @@ pub(crate) struct DataPage {
     refresh_timer: Option<Task<()>>,
     frame: Option<DataFrame>,
     cache: DataCache,
-    web_enabled: Option<bool>,
     view_focus: [FocusHandle; 2],
     overview_year: Option<i32>,
     heat_focus: std::cell::RefCell<HashMap<&'static str, heatmap::HeatmapFocus>>,
     weekly: bool,
-    mode_focus: [FocusHandle; 3],
+    mode_focus: [FocusHandle; 2],
     heatmap_mode_focus: [FocusHandle; 2],
     range_picker: Option<RangePicker>,
     ranges: [RangeControl; 2],
 
     data_kind: SeriesKind,
-    modes_read: Option<Task<()>>,
     read: Option<(snapshot::PanelRequest, Task<()>)>,
     error: bool,
     selected: BTreeSet<String>,
-    selections: [BTreeSet<String>; 3],
+    selections: [BTreeSet<String>; 2],
     selection_notice: bool,
     rank_scroll: UniformListScrollHandle,
     viewport_height: Pixels,
     trend_heat_year: Option<i32>,
     trend_heat_weekly: bool,
     trend_heat_mode_focus: [FocusHandle; 2],
-    searches: [Entity<InputState>; 3],
+    searches: [Entity<InputState>; 2],
     detail: Option<Entity<History>>,
     detail_focus: FocusHandle,
     detail_trigger: Option<FocusHandle>,
@@ -90,24 +88,10 @@ impl DataPage {
         self.load_panel(false, cx);
     }
 
-    fn detail_kind(&self) -> Option<SeriesKind> {
-        match self.client.navigation.get().data_kind {
-            SeriesKind::Web => self.web_enabled.map(|enabled| {
-                if enabled {
-                    SeriesKind::Web
-                } else {
-                    SeriesKind::App
-                }
-            }),
-            kind => Some(kind),
-        }
-    }
-
     fn open_quick_edit(
         &mut self,
         key: String,
         name: String,
-        web: bool,
         position: Point<Pixels>,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -118,7 +102,6 @@ impl DataPage {
                 self.client.clone(),
                 key,
                 name,
-                web,
                 position,
                 win,
                 cx,
@@ -168,7 +151,6 @@ impl DataPage {
             refresh_timer: None,
             frame: None,
             cache,
-            web_enabled: None,
             view_focus: std::array::from_fn(|_| cx.focus_handle()),
             overview_year: None,
             heat_focus: Default::default(),
@@ -178,7 +160,6 @@ impl DataPage {
             range_picker: None,
             ranges: std::array::from_fn(|_| RangeControl::new(cx)),
             data_kind: SeriesKind::App,
-            modes_read: None,
             read: None,
             error: false,
             selected: BTreeSet::new(),
@@ -221,23 +202,6 @@ impl DataPage {
         this
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let read = self.client.history_modes(None);
-        self.modes_read = Some(cx.spawn(async move |view, cx| {
-            let result = read.await;
-            let _ = view.update(cx, |this, cx| {
-                this.modes_read = None;
-                let previous = this.detail_kind();
-                if let Ok((_, enabled)) = result {
-                    this.web_enabled = Some(enabled);
-                }
-                if this.client.navigation.get().data_detailed
-                    && (previous.is_none() || previous != this.detail_kind())
-                {
-                    this.load_panel(previous.is_none(), cx);
-                }
-                cx.notify();
-            });
-        }));
         self.load_panel(true, cx);
     }
 }
@@ -527,20 +491,17 @@ impl Render for DataPage {
         let mode_options = [
             (SeriesKind::App, "data.destinationApp"),
             (SeriesKind::Category, "data.destinationCategory"),
-            (SeriesKind::Web, "data.destinationWeb"),
         ];
         let view = cx.weak_entity();
         let modes = quietpro::segmented_with_medium_labels(
             ("destination-mode", tr("data.destinationMode")),
-            std::array::from_fn::<_, 3, _>(|i| {
+            std::array::from_fn::<_, 2, _>(|i| {
                 let (kind, key) = mode_options[i];
                 (kind, tr(key), None, self.mode_focus[i].clone())
-            })
-            .into_iter()
-            .take(if self.web_enabled == Some(true) { 3 } else { 2 }),
+            }),
             quietpro::SegmentSelection {
                 displayed: self.data_kind,
-                requested: self.detail_kind().unwrap_or(self.data_kind),
+                requested: self.client.navigation.get().data_kind,
             },
             true,
             colors,

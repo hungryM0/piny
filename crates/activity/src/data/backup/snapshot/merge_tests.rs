@@ -120,7 +120,7 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,window_title,start_time,end_time,duration) VALUES('batch','exact','External','external.exe','',10,20,10);
         INSERT INTO web_activity_segments(id,browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at) VALUES(1,'client','chromium','chrome.exe','Example.com','example.com',1000,2000,1000,1000,2000);
         INSERT INTO web_activity_native_sessions(segment_id,session_id) VALUES(1,1);").await.unwrap();
-    anonymous_activity::observe(&source, 30, true)
+    anonymous_activity::observe(&source, 30)
         .await
         .unwrap();
     anonymous_activity::seal(&source, 60).await.unwrap();

@@ -8,7 +8,6 @@
   "history.daySummary": "Day Summary",
   "history.distributionByApp": "Apps",
   "history.distributionByCategory": "Categories",
-  "history.distributionByWeb": "Web",
   "history.emptyDay": "No records for this day",
   "history.emptyTimelineWindow": "No records in this time range",
   "history.horizontalTimeline.ariaLabel": "Horizontal daily timeline",
@@ -26,7 +25,6 @@
   "history.summaryDuration": "Duration",
   "history.showTimelineByApp": "Show by app",
   "history.showTimelineByCategory": "Show by category",
-  "history.showTimelineByWeb": "Show by web",
   "history.showTotalHourlyActivity": "Show total activity",
   "history.timeline": "Timeline",
   "history.timelineAppLanes": "App lanes",
@@ -37,15 +35,11 @@
   "history.timelineIncreaseHours": "Increase by one hour",
   "history.timelineInteractionHint": "Scroll to zoom by 0.2 hours; drag or scroll horizontally to pan the timeline",
   "history.timelineModeSwitch": {"$type":"message","body":{"$op":"concat","parts":["Currently showing ",{"$op":"arg","name":"current"},"; switch to ",{"$op":"arg","name":"next"},""]}},
-  "history.timelineTabApp": "Apps",
-  "history.timelineTabWeb": "Web",
-  "history.timelineWebLanes": "Web lanes",
   "history.timelineWindowHours": "Time window in hours",
   "history.timelineWindowLabel": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"start"}," - ",{"$op":"arg","name":"end"},""]}},
   "history.timelineZoom": "Timeline zoom",
   "history.title": "History",
   "history.titleDetails": "Title details",
   "history.titleRowCount": {"$type":"message","body":{"$op":"concat","parts":["Titles ",{"$op":"arg","name":"count"},""]}},
-  "history.untilNow": "until now",
-  "history.webTimelineUntitledPage": "Untitled page"
+  "history.untilNow": "until now"
 }

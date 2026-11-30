@@ -1,4 +1,3 @@
-use super::website_rules::WebsiteRuleDraft;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -19,9 +18,6 @@ pub struct AppLinkEdit {
 }
 #[derive(Serialize, Deserialize)]
 pub struct ClassificationRules {
-    pub web_enabled: bool,
-    pub web_mode: bool,
-    pub websites: WebsiteRuleDraft,
     pub titles_enabled: bool,
     pub category_default_colors: BTreeMap<String, String>,
     pub category_color_overrides: BTreeMap<String, String>,

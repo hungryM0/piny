@@ -5,14 +5,7 @@ use quietpro::{Icon, IconControl};
 impl History {
     pub(crate) fn with_target_icon(mut self, icon: Option<(Arc<Image>, Option<u32>)>) -> Self {
         if let (Some((key, _)), Some((image, color))) = (&self.target, icon) {
-            self.icons.insert(
-                key.clone(),
-                HistoryIcon {
-                    image,
-                    color,
-                    source: None,
-                },
-            );
+            self.icons.insert(key.clone(), HistoryIcon { image, color });
         }
         self
     }
@@ -71,16 +64,9 @@ impl History {
         let tr = |key| text(locale, key);
         let icon = self.icons.get(key).map_or_else(
             || {
-                quietpro::glyph(
-                    if self.web {
-                        Icon::Globe
-                    } else {
-                        Icon::AppWindow
-                    },
-                    colors.secondary,
-                )
-                .size(px(20.))
-                .into_any_element()
+                quietpro::glyph(Icon::AppWindow, colors.secondary)
+                    .size(px(20.))
+                    .into_any_element()
             },
             |icon| img(icon.image.clone()).size(px(20.)).into_any_element(),
         );

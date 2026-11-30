@@ -2,19 +2,15 @@ use crate::data::repositories::classification_settings::{
     apply_classification_setting_mutations_in_tx, load_classification_snapshot_in_tx,
     ClassificationSettingMutation,
 };
-use patina_activity_model::views::website_rules;
+pub use patina_activity_model::views::classification::{AppLinkEdit, AppRule, ClassificationRules};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
-mod web;
-pub use patina_activity_model::views::classification::{AppLinkEdit, AppRule, ClassificationRules};
-pub use website_rules::{WebsiteRule, WebsiteRuleDraft};
 
 pub(super) async fn load_classification_rules(
     pool: SqlitePool,
 ) -> Result<ClassificationRules, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let classification = load_classification_snapshot_in_tx(&mut tx).await?;
-    let websites = web::load_draft_in_tx(&mut tx).await?;
     let titles_enabled: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='title_recording_enabled'")
             .fetch_optional(&mut *tx)
@@ -23,20 +19,6 @@ pub(super) async fn load_classification_rules(
     let titles_enabled = titles_enabled
         .as_deref()
         .is_none_or(|v| crate::domain::settings::parse_boolean_setting(v, true));
-    let web_enabled: Option<String> =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key='web_activity_enabled'")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-    let web_enabled = web_enabled
-        .as_deref()
-        .is_some_and(|v| crate::domain::settings::parse_boolean_setting(v, false));
-    let web_mode: Option<String> =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key='classification_object_mode'")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-    let web_mode = web_mode.as_deref() == Some("web");
     let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT exe_name,app_name FROM import_exact_sessions UNION ALL SELECT exe_name,app_name FROM import_time_buckets UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut *tx).await.map_err(|e|e.to_string())?;
     let overrides: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,17),value FROM settings WHERE key GLOB '__app_override::*'",
@@ -120,10 +102,7 @@ pub(super) async fn load_classification_rules(
         .collect();
     let categories = available.into_iter().map(|c| (c.id, c.label)).collect();
     Ok(ClassificationRules {
-        websites,
         titles_enabled,
-        web_enabled,
-        web_mode,
         category_color_overrides,
         category_default_colors,
         apps,
@@ -136,7 +115,6 @@ pub use crate::data::repositories::category_management::CategoryEdit;
 pub(super) async fn save_classification_rules(
     pool: &SqlitePool,
     apps: &[AppRule],
-    websites: Option<&WebsiteRuleDraft>,
     links: &[AppLinkEdit],
     categories: &[CategoryEdit],
 ) -> Result<(), crate::ActivityError> {
@@ -146,7 +124,6 @@ pub(super) async fn save_classification_rules(
         crate::data::repositories::category_management::plan(&classification, categories)?;
     let labels = &category_plan.labels;
     let mut mutations = category_plan.mutations.clone();
-    mutations.extend(web::plan_mutations_in_tx(&mut tx, websites, labels, categories).await?);
     for link in links {
         mutations.push(ClassificationSettingMutation {
             key: format!("__app_link::{}", link.member),

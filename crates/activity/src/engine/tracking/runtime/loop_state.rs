@@ -61,7 +61,6 @@ pub(super) struct TrackingLoopState {
     pub sustained_participation_secs: u64,
     pub tracking_paused: bool,
     pub app_tracking_enabled: bool,
-    pub anonymous_web: bool,
     pub capture_window_title: bool,
     pub tracked_window: tracker::WindowInfo,
     pub tracking_status: TrackingStatusSnapshot,
@@ -79,7 +78,6 @@ pub(super) struct TrackingSettingsCache {
     capture_window_title_by_exe: HashMap<String, CachedCaptureWindowTitleSetting>,
     title_override_generation: u64,
     app_tracking: Option<(String, CachedPolicy)>,
-    anonymous_web_rules: Option<CachedPolicy>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,12 +167,10 @@ pub(super) async fn load_tracking_loop_state(
     let continuity_window_secs = cached_settings.continuity_window_secs;
     let sustained_participation_secs = cached_settings.sustained_participation_secs;
     let tracking_paused = load_tracking_paused(data, pause_state, now_ms).await;
-    let anonymous_web = title_state.is_anonymous_web(window_info, now_ms);
     let app_tracking_enabled = settings_cache
         .load_app_tracking(data, &window_info.exe_name, now_ms)
-        .await
-        && !anonymous_web;
-    let mut capture_window_title = app_tracking_enabled
+        .await;
+    let capture_window_title = app_tracking_enabled
         && title_state.is_enabled()
         && settings_cache
             .load_capture_window_title_setting(
@@ -184,14 +180,6 @@ pub(super) async fn load_tracking_loop_state(
                 title_state.override_generation(),
             )
             .await;
-
-    if crate::domain::web_activity::resolve_web_activity_browser_family(&window_info.exe_name)
-        .is_some()
-        && settings_cache.load_anonymous_web_rules(data, now_ms).await
-        && !title_state.permits_browser_title(window_info, now_ms)
-    {
-        capture_window_title = false;
-    }
 
     let (system_media_signal, audio_signal) =
         load_sustained_participation_signals(window_info, tracking_paused).await;
@@ -231,7 +219,6 @@ pub(super) async fn load_tracking_loop_state(
             sustained_participation_secs,
             tracking_paused,
             app_tracking_enabled,
-            anonymous_web,
             capture_window_title,
             tracked_window,
             tracking_status,
@@ -247,7 +234,6 @@ impl TrackingSettingsCache {
         if self.title_override_generation != generation {
             self.capture_window_title_by_exe.clear();
             self.app_tracking = None;
-            self.anonymous_web_rules = None;
             self.title_override_generation = generation;
         }
     }
@@ -279,32 +265,6 @@ impl TrackingSettingsCache {
             Err(error) => {
                 log_tracker_error(format!("failed to load app tracking policy: {error}"));
                 false
-            }
-        }
-    }
-
-    async fn load_anonymous_web_rules(
-        &mut self,
-        data: &dyn TrackingDataStore,
-        now_ms: i64,
-    ) -> bool {
-        if let Some(cached) = self.anonymous_web_rules {
-            if cached.is_fresh(now_ms) {
-                return cached.value;
-            }
-        }
-        self.anonymous_web_rules = None;
-        match data.has_anonymous_web_rules().await {
-            Ok(value) => {
-                self.anonymous_web_rules = Some(CachedPolicy {
-                    loaded_at_ms: now_ms,
-                    value,
-                });
-                value
-            }
-            Err(error) => {
-                log_tracker_error(format!("failed to load anonymous web policy: {error}"));
-                true
             }
         }
     }
@@ -852,84 +812,26 @@ mod tests {
         );
     }
 
-    #[test]
-    #[ignore = "measures the recording policy cache across rule and sample counts"]
-    fn recording_policy_cache_capacity_report() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let pool = setup_test_db().await;
-            let data = TrackingRuntimeDataStore::new(pool.clone());
-            for rule_count in [100, 1_000, 10_000] {
-                pool.execute("DELETE FROM settings").await.unwrap();
-                sqlx::query("WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i+1<?) INSERT INTO settings(key,value) SELECT '__web_domain_override::site'||i||'.test','{\"enabled\":true}' FROM n")
-                    .bind(rule_count).execute(&pool).await.unwrap();
-                for pair in 0..5 {
-                    // Alternate order, with an independent cache for each arm.
-                    for cached in if pair % 2 == 0 {
-                        [false, true]
-                    } else {
-                        [true, false]
-                    } {
-                        let mut cache = TrackingSettingsCache::default();
-                        let start = std::time::Instant::now();
-                        let mut allowed = 0;
-                        for sample in 0..600 {
-                            let (tracking, anonymous) = if cached {
-                                (
-                                    cache
-                                        .load_app_tracking(&data, "chrome.exe", sample * 1_000)
-                                        .await,
-                                    cache.load_anonymous_web_rules(&data, sample * 1_000).await,
-                                )
-                            } else {
-                                (
-                                    data.load_tracking_enabled_setting_for_app("chrome.exe")
-                                        .await
-                                        .unwrap(),
-                                    data.has_anonymous_web_rules().await.unwrap(),
-                                )
-                            };
-                            allowed += usize::from(tracking && !anonymous);
-                        }
-                        assert_eq!(allowed, 600);
-                        println!(
-                            "POLICY_CACHE_PERF {}",
-                            serde_json::json!({
-                                "rules":rule_count,"pair":pair,"cached":cached,"samples":600,
-                                "elapsed_ms":start.elapsed().as_secs_f64()*1000.0,
-                                "build":"test-debug","storage":"sqlite-in-memory"
-                            })
-                        );
-                    }
-                }
-            }
-        });
-    }
-
     #[tokio::test]
     async fn recording_policy_cache_reuses_reads_and_fails_closed_after_invalidation() {
         let pool = setup_test_db().await;
         let data = TrackingRuntimeDataStore::new(pool.clone());
         let mut cache = TrackingSettingsCache::default();
         assert!(cache.load_app_tracking(&data, "Code.exe", 1_000).await);
-        assert!(!cache.load_anonymous_web_rules(&data, 1_000).await);
         pool.execute("ALTER TABLE settings RENAME TO unavailable_settings")
             .await
             .unwrap();
         // A successful hit must not access SQLite, even if it is unavailable.
         assert!(cache.load_app_tracking(&data, "CODE.EXE", 1_001).await);
         assert!(cache.load_app_tracking(&data, "\"Code\"", 1_001).await);
-        assert!(!cache.load_anonymous_web_rules(&data, 1_001).await);
         cache.sync_policy_generation(1);
         assert!(!cache.load_app_tracking(&data, "Code.exe", 1_002).await);
-        assert!(cache.load_anonymous_web_rules(&data, 1_002).await);
         assert!(cache.app_tracking.is_none());
-        assert!(cache.anonymous_web_rules.is_none());
         pool.execute("ALTER TABLE unavailable_settings RENAME TO settings")
             .await
             .unwrap();
         // Failed reads are not cached: recovery is visible on the next sample.
         assert!(cache.load_app_tracking(&data, "Code.exe", 1_003).await);
-        assert!(!cache.load_anonymous_web_rules(&data, 1_003).await);
     }
 
     #[tokio::test]
@@ -939,14 +841,10 @@ mod tests {
             let data = TrackingRuntimeDataStore::new(pool.clone());
             let mut cache = TrackingSettingsCache::default();
             assert!(cache.load_app_tracking(&data, "Code.exe", 1_000).await);
-            assert!(!cache.load_anonymous_web_rules(&data, 1_000).await);
             pool.execute("ALTER TABLE settings RENAME TO unavailable_settings")
                 .await
                 .unwrap();
             assert!(!cache.load_app_tracking(&data, next_exe, next_ms).await);
-            if next_ms != 1_001 {
-                assert!(cache.load_anonymous_web_rules(&data, next_ms).await);
-            }
         }
     }
 
@@ -963,13 +861,6 @@ mod tests {
             )
             .await
             .unwrap();
-            tracker_settings::save_setting_value(
-                &pool,
-                "__web_domain_override::private.test",
-                &format!(r#"{{"enabled":{enabled}}}"#),
-            )
-            .await
-            .unwrap();
             cache.sync_policy_generation(generation);
             assert_eq!(
                 cache
@@ -977,21 +868,16 @@ mod tests {
                     .await,
                 enabled
             );
-            assert_eq!(
-                cache
-                    .load_anonymous_web_rules(&data, 1_000 + generation as i64)
-                    .await,
-                !enabled
-            );
         }
-        pool.execute("DELETE FROM settings WHERE key IN ('__app_override::code.exe', '__web_domain_override::private.test')").await.unwrap();
+        pool.execute("DELETE FROM settings WHERE key='__app_override::code.exe'")
+            .await
+            .unwrap();
         cache.sync_policy_generation(4);
         assert!(cache.load_app_tracking(&data, "Code.exe", 1_004).await);
-        assert!(!cache.load_anonymous_web_rules(&data, 1_004).await);
     }
 
     #[tokio::test]
-    async fn anonymous_identity_expiry_respects_earlier_native_idle_boundaries() {
+    async fn anonymous_cutoff_respects_earlier_native_idle_boundaries() {
         use crate::domain::tracking::SustainedParticipationState;
         let previous: tracker::WindowInfo = serde_json::from_value(serde_json::json!({
             "hwnd":"1", "root_owner_hwnd":"1", "process_id":123,
@@ -1028,7 +914,6 @@ mod tests {
                 sustained_participation_secs: 900,
                 tracking_paused: paused,
                 app_tracking_enabled: true,
-                anonymous_web: false,
                 capture_window_title: false,
                 tracked_window: current,
                 tracking_status: TrackingStatusSnapshot {
@@ -1040,10 +925,8 @@ mod tests {
                     ..Default::default()
                 },
             };
-            data.observe_anonymous_activity(0, true).await.unwrap();
-            data.observe_anonymous_activity(now - 1, true)
-                .await
-                .unwrap();
+            data.observe_anonymous_activity(0).await.unwrap();
+            data.observe_anonymous_activity(now - 1).await.unwrap();
             let cutoff = state.resolve_anonymous_cutoff(
                 Some(&previous),
                 Some(&previous_status),
@@ -1061,115 +944,6 @@ mod tests {
                 .unwrap();
             assert_eq!(row.len(), 1);
             assert_eq!(row[0].end_time, Some(expected));
-        }
-    }
-
-    #[tokio::test]
-    async fn unknown_browser_titles_are_suppressed_only_with_anonymous_web_rules() {
-        let pool = setup_test_db().await;
-        let data = TrackingRuntimeDataStore::new(pool.clone());
-        let pause = TrackingPauseRuntimeState::default();
-        let titles = TitleRecordingRuntimeState::default();
-        let mut cache = TrackingSettingsCache::default();
-        let mut window = tracker::WindowInfo {
-            hwnd: "1".into(),
-            root_owner_hwnd: "1".into(),
-            process_id: 123,
-            window_class: "Chrome_WidgetWin_1".into(),
-            title: "Normal - Google Chrome".into(),
-            exe_name: "chrome.exe".into(),
-            process_path: String::new(),
-            app_user_model_id: String::new(),
-            is_afk: false,
-            idle_time_ms: 0,
-        };
-        for (step, expected_title) in [
-            (0, true),
-            (1, false),
-            (2, true),
-            (3, false),
-            (4, true),
-            (5, true),
-        ] {
-            match step {
-                1 => tracker_settings::save_setting_value(
-                    &pool,
-                    "__web_domain_override::private.test",
-                    r#"{"enabled":false}"#,
-                )
-                .await
-                .unwrap(),
-                2 => titles.confirm_browser_title(&window, "Normal", 1002),
-                3 => window.title = "Unknown - Google Chrome".into(),
-                4 => window.exe_name = "editor.exe".into(),
-                5 => {
-                    window.exe_name = "chrome.exe".into();
-                    tracker_settings::save_setting_value(
-                        &pool,
-                        "__web_domain_override::private.test",
-                        r#"{"enabled":true}"#,
-                    )
-                    .await
-                    .unwrap();
-                }
-                _ => {}
-            }
-            if step == 1 || step == 5 {
-                titles.invalidate_app_overrides();
-            }
-            let (state, _) = load_tracking_loop_state(
-                &data,
-                &pause,
-                &titles,
-                &window,
-                1000 + step,
-                &SustainedParticipationRuntimeState::default(),
-                &mut cache,
-            )
-            .await;
-            assert_eq!(state.capture_window_title, expected_title, "step {step}");
-            assert!(state.tracking_status.is_tracking_active, "step {step}");
-            assert!(
-                state.app_tracking_enabled,
-                "unknown identity must still count normal browser time"
-            );
-            data.end_active_sessions(1000 + step).await.unwrap();
-            crate::engine::tracking::transition::apply_window_transition_with_title_policy(
-                &data,
-                None,
-                &state.tracked_window,
-                1000 + step,
-                1000 + step,
-                state.capture_window_title,
-                crate::engine::tracking::active_session::start_session_for_transition,
-            )
-            .await
-            .unwrap();
-            let persisted: String =
-                sqlx::query_scalar("SELECT window_title FROM sessions WHERE end_time IS NULL")
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(
-                persisted,
-                if expected_title {
-                    window.title.as_str()
-                } else {
-                    ""
-                },
-                "persisted step {step}"
-            );
-            let samples: Vec<String> = sqlx::query_scalar("SELECT title FROM session_title_samples WHERE session_id = (SELECT id FROM sessions WHERE end_time IS NULL)")
-                .fetch_all(&pool).await.unwrap();
-            assert_eq!(
-                samples,
-                if expected_title {
-                    vec![window.title.clone()]
-                } else {
-                    vec![]
-                },
-                "title samples step {step}"
-            );
         }
     }
 

@@ -46,8 +46,8 @@ async fn anonymous_facts_match_projection_and_partial_ranges_without_identity_or
     use crate::data::repositories::anonymous_activity as anonymous;
     let pool = setup_pool().await;
     insert_native(&pool, 0, None).await;
-    anonymous::observe(&pool, 10 * 60_000, false).await.unwrap();
-    anonymous::observe(&pool, 20 * 60_000, true).await.unwrap();
+    anonymous::observe(&pool, 10 * 60_000).await.unwrap();
+    anonymous::observe(&pool, 20 * 60_000).await.unwrap();
     anonymous::seal(&pool, 30 * 60_000).await.unwrap();
     insert_native(&pool, 30 * 60_000, Some(35 * 60_000)).await;
     for projection in [false, true] {

@@ -21,11 +21,5 @@ pub use patina_storage::sqlite_error;
 #[cfg(test)]
 mod query_plan_diagnostics;
 pub mod storage_jobs;
-#[cfg(test)]
-pub mod web_activity_analysis;
-#[path = "web_activity_store/sqlite.rs"]
-pub mod web_activity_store;
-#[path = "web_activity_analysis/range.rs"]
-pub mod web_range;
 pub use patina_storage::sqlite_pool;
 pub mod tracking_runtime;

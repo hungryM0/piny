@@ -23,9 +23,7 @@ pub async fn initialize_tracker<H: TrackingHost>(
 
     record_normalized_closed_duration(data, &mut repair_notes).await?;
     seal_startup_active_session_if_needed(app, data, &mut repair_notes).await?;
-    if data.seal_interrupted_web_activity(now_ms()).await? {
-        repair_notes.push("sealed_interrupted_web_activity".into());
-    }
+
     persist_startup_self_heal_if_needed(data, &repair_notes).await?;
 
     if let Err(error) = app.pause().initialize(data, now_ms()).await {

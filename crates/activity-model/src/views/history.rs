@@ -12,7 +12,7 @@ pub struct HistoryRecord {
     pub group_id: usize,
     #[serde(default)]
     pub current: bool,
-    pub titles: Vec<(i64, i64, String, Option<String>)>,
+    pub titles: Vec<(i64, i64, String)>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct HistoryDay {
@@ -25,7 +25,6 @@ pub struct HistoryDay {
     pub timeline_merge_gap_ms: i64,
     pub colors: BTreeMap<String, u32>,
     pub custom_colors: BTreeMap<String, u32>,
-    pub favicons: BTreeMap<String, String>,
     pub hours: [i64; 24],
     pub category_hours: BTreeMap<String, [i64; 24]>,
     pub categories: Vec<(String, i64)>,

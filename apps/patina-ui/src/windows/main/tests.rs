@@ -130,7 +130,6 @@ fn cold_resume_builds_only_the_saved_page_and_normal_reopen_keeps_it(cx: &mut Te
 
 fn preferences() -> AppPreferences {
     AppPreferences {
-        web: Default::default(),
         remote: Default::default(),
         desktop: Default::default(),
         timeline_merge_gap_secs: 180,

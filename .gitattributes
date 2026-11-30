@@ -3,6 +3,7 @@
 
 # SQLx hashes the embedded migration bytes when creating a database.
 crates/storage/src/focus_history.sql text eol=lf
+crates/storage/src/web_recording_retirement.sql text eol=lf
 
 # The update fixture signature covers these exact bytes.
 crates/updater/tests/fixtures/feed/payload.bin -text

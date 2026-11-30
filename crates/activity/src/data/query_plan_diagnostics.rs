@@ -1,7 +1,7 @@
 use chrono::Utc;
 use patina_storage::schema::{
     ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL, IMPORT_DATA_ISOLATION_SCHEMA_SQL,
-    IMPORT_DATA_SCHEMA_SQL, WEB_ACTIVITY_SCHEMA_SQL,
+    IMPORT_DATA_SCHEMA_SQL,
 };
 use serde::Serialize;
 use sqlx::{Executor, Row, SqlitePool};
@@ -12,7 +12,6 @@ const NOW_MS: i64 = 1_781_614_400_000;
 const RANGE_START_MS: i64 = NOW_MS - 365 * DAY_MS;
 const RANGE_END_MS: i64 = NOW_MS;
 const SESSION_COUNT: i64 = 48_000;
-const WEB_SEGMENT_COUNT: i64 = 12_000;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,17 +38,14 @@ struct QueryPlanReport {
 #[serde(rename_all = "camelCase")]
 struct QueryPlanMetadata {
     session_count: i64,
-    web_segment_count: i64,
     range_start_ms: i64,
     range_end_ms: i64,
-    web_range: Vec<serde_json::Value>,
     notes: Vec<&'static str>,
 }
 
 async fn create_pool() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-    pool.execute(WEB_ACTIVITY_SCHEMA_SQL).await.unwrap();
     pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
     pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
         .await
@@ -114,56 +110,6 @@ async fn seed_sessions(pool: &SqlitePool) {
     tx.commit().await.unwrap();
 }
 
-async fn seed_web_segments(pool: &SqlitePool) {
-    let mut tx = pool.begin().await.unwrap();
-    for index in 0..WEB_SEGMENT_COUNT {
-        let start_time = RANGE_START_MS + (index * 29 * 60 * 1000);
-        let duration = 30 * 1000 + (index % 11) * 20 * 1000;
-        let end_time = if index == WEB_SEGMENT_COUNT - 1 {
-            None
-        } else {
-            Some(start_time + duration)
-        };
-        let domain_index = index % 30;
-        sqlx::query(
-            "INSERT INTO web_activity_segments (
-                    browser_client_id,
-                    browser_kind,
-                    browser_exe_name,
-                    domain,
-                    normalized_domain,
-                    url,
-                    title,
-                    favicon_url,
-                    start_time,
-                    end_time,
-                    duration,
-                    source,
-                    created_at,
-                    updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind("synthetic-browser")
-        .bind("chrome")
-        .bind("chrome.exe")
-        .bind(format!("example-{domain_index}.test"))
-        .bind(format!("example-{domain_index}.test"))
-        .bind(None::<String>)
-        .bind(None::<String>)
-        .bind(None::<String>)
-        .bind(start_time)
-        .bind(end_time)
-        .bind(end_time.map(|value| value - start_time))
-        .bind("query-plan-test")
-        .bind(start_time)
-        .bind(start_time)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    }
-    tx.commit().await.unwrap();
-}
-
 async fn explain_query(pool: &SqlitePool, sql: &str, binds: &[i64]) -> Vec<String> {
     let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
     let mut query = sqlx::query(sqlx::AssertSqlSafe(explain_sql));
@@ -183,7 +129,7 @@ async fn explain_query(pool: &SqlitePool, sql: &str, binds: &[i64]) -> Vec<Strin
 fn summarize_plan(plan: &[String]) -> (bool, bool, bool) {
     let joined = plan.join("\n").to_ascii_uppercase();
     (
-        joined.contains("SCAN SESSIONS") || joined.contains("SCAN WEB_ACTIVITY_SEGMENTS"),
+        joined.contains("SCAN SESSIONS"),
         joined.contains("USE TEMP B-TREE"),
         joined.contains("USING INDEX") || joined.contains("USING COVERING INDEX"),
     )
@@ -282,98 +228,6 @@ async fn measure_title_samples(pool: &SqlitePool) -> QueryMeasurement {
     let rows = query.fetch_all(pool).await.unwrap();
     build_measurement(
         "session-title-samples-current",
-        rows.len(),
-        started_at,
-        plan,
-    )
-}
-
-async fn measure_web_activity_current(pool: &SqlitePool) -> QueryMeasurement {
-    let sql = "SELECT id,
-                          browser_client_id,
-                          browser_kind,
-                          browser_exe_name,
-                          domain,
-                          normalized_domain,
-                          start_time,
-                          end_time,
-                          COALESCE(duration, MAX(0, ? - start_time)) AS duration
-                   FROM web_activity_segments
-                   WHERE start_time < ?
-                     AND COALESCE(end_time, ?) > ?
-                   ORDER BY start_time ASC, id ASC";
-    let plan = explain_query(pool, sql, &[NOW_MS, RANGE_END_MS, NOW_MS, RANGE_START_MS]).await;
-    let started_at = Instant::now();
-    let rows = sqlx::query(sql)
-        .bind(NOW_MS)
-        .bind(RANGE_END_MS)
-        .bind(NOW_MS)
-        .bind(RANGE_START_MS)
-        .fetch_all(pool)
-        .await
-        .unwrap();
-    build_measurement(
-        "web-activity-current-coalesce",
-        rows.len(),
-        started_at,
-        plan,
-    )
-}
-
-async fn measure_web_activity_analysis_range(pool: &SqlitePool) -> QueryMeasurement {
-    let sql = "SELECT normalized_domain, start_time, COALESCE(end_time, ?) effective_end_time
-                   FROM web_activity_segments
-                   WHERE start_time < ?
-                     AND COALESCE(end_time, ?) > ?";
-    let plan = explain_query(pool, sql, &[NOW_MS, RANGE_END_MS, NOW_MS, RANGE_START_MS]).await;
-    let started_at = Instant::now();
-    let rows = sqlx::query(sql)
-        .bind(NOW_MS)
-        .bind(RANGE_END_MS)
-        .bind(NOW_MS)
-        .bind(RANGE_START_MS)
-        .fetch_all(pool)
-        .await
-        .unwrap();
-    build_measurement(
-        "web-activity-analysis-range-index",
-        rows.len(),
-        started_at,
-        plan,
-    )
-}
-
-async fn measure_web_activity_analysis_domain_range(pool: &SqlitePool) -> QueryMeasurement {
-    let sql = "SELECT normalized_domain, start_time, COALESCE(end_time, ?) effective_end_time
-                   FROM web_activity_segments
-                   WHERE normalized_domain = ?
-                     AND start_time < ?
-                     AND COALESCE(end_time, ?) > ?";
-    let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
-    let plan = sqlx::query(sqlx::AssertSqlSafe(explain_sql))
-        .bind(NOW_MS)
-        .bind("example-1.test")
-        .bind(RANGE_END_MS)
-        .bind(NOW_MS)
-        .bind(RANGE_START_MS)
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("detail"))
-        .collect();
-    let started_at = Instant::now();
-    let rows = sqlx::query(sql)
-        .bind(NOW_MS)
-        .bind("example-1.test")
-        .bind(RANGE_END_MS)
-        .bind(NOW_MS)
-        .bind(RANGE_START_MS)
-        .fetch_all(pool)
-        .await
-        .unwrap();
-    build_measurement(
-        "web-activity-analysis-domain-range-index",
         rows.len(),
         started_at,
         plan,
@@ -485,16 +339,12 @@ fn build_measurement(
 async fn session_range_query_plan_report() {
     let pool = create_pool().await;
     seed_sessions(&pool).await;
-    seed_web_segments(&pool).await;
     seed_activity_projections(&pool).await;
 
     let mut measurements = vec![
         measure_session_summary_current(&pool).await,
         measure_session_summary_split(&pool, "sessions-split-closed-active-baseline").await,
         measure_title_samples(&pool).await,
-        measure_web_activity_current(&pool).await,
-        measure_web_activity_analysis_range(&pool).await,
-        measure_web_activity_analysis_domain_range(&pool).await,
         measure_hourly_projection(&pool).await,
         measure_catalog_projection(&pool).await,
     ];
@@ -524,10 +374,8 @@ async fn session_range_query_plan_report() {
             measurements,
             metadata: QueryPlanMetadata {
                 session_count: SESSION_COUNT,
-                web_segment_count: WEB_SEGMENT_COUNT,
                 range_start_ms: RANGE_START_MS,
                 range_end_ms: RANGE_END_MS,
-                web_range: crate::data::web_activity_analysis::capacity::measure().await,
                 notes: vec![
                     "Synthetic in-memory SQLite data; no product migration or user database is modified.",
                     "Candidate indexes are created only after baseline measurements in the temporary database.",

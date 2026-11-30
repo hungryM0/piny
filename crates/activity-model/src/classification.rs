@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 pub const APP_OVERRIDE_KEY_PREFIX: &str = "__app_override::";
-pub const WEB_DOMAIN_OVERRIDE_KEY_PREFIX: &str = "__web_domain_override::";
 pub const CATEGORY_LABEL_OVERRIDE_KEY_PREFIX: &str = "__category_label_override::";
 pub const CATEGORY_COLOR_OVERRIDE_KEY_PREFIX: &str = "__category_color_override::";
 pub const CATEGORY_DEFINITION_KEY_PREFIX: &str = "__custom_category::";
@@ -113,8 +112,6 @@ pub struct ResolvedCategory {
 pub struct ClassificationSnapshot {
     app_link_owners: HashMap<String, String>,
     app_overrides: HashMap<String, ClassificationOverride>,
-    web_overrides: HashMap<String, ClassificationOverride>,
-    web_sites: crate::web_links::WebLinkRules,
     label_overrides: HashMap<String, String>,
     color_overrides: HashMap<String, String>,
     color_defaults: HashMap<String, String>,
@@ -127,12 +124,6 @@ impl ClassificationSnapshot {
     pub fn from_settings(rows: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut snapshot = Self::default();
         for (key, value) in rows {
-            if let Some(root) = key.strip_prefix(crate::web_links::SETTING_PREFIX) {
-                if let Ok(rule) = serde_json::from_str(&value) {
-                    snapshot.web_sites.insert(root.to_string(), rule);
-                }
-                continue;
-            }
             if let Some(member) = key.strip_prefix("__app_link::") {
                 // A chosen parent can itself be a helper with a different inferred owner.
                 snapshot
@@ -147,19 +138,12 @@ impl ClassificationSnapshot {
                 continue;
             }
             if let Some(raw_exe) = key.strip_prefix(APP_OVERRIDE_KEY_PREFIX) {
-                if let Some(value) = parse_override(&value, true) {
+                if let Some(value) = parse_override(&value) {
                     snapshot.app_overrides.insert(canonical_exe(raw_exe), value);
                 }
                 continue;
             }
-            if let Some(raw_domain) = key.strip_prefix(WEB_DOMAIN_OVERRIDE_KEY_PREFIX) {
-                if let Some(value) = parse_override(&value, false) {
-                    snapshot
-                        .web_overrides
-                        .insert(normalize_domain_key(raw_domain), value);
-                }
-                continue;
-            }
+
             if let Some(category) = key.strip_prefix(CATEGORY_LABEL_OVERRIDE_KEY_PREFIX) {
                 let label = normalize_label(&value);
                 if !label.is_empty() {
@@ -205,13 +189,6 @@ impl ClassificationSnapshot {
             .unwrap_or(true)
     }
 
-    pub fn is_web_domain_enabled(&self, normalized_domain: &str) -> bool {
-        self.web_overrides
-            .get(&normalize_domain_key(normalized_domain))
-            .map(|value| value.enabled)
-            .unwrap_or(true)
-    }
-
     pub fn category_is_available(&self, category: &str) -> bool {
         let category = normalize_category_id(category);
         category != "system"
@@ -245,33 +222,6 @@ impl ClassificationSnapshot {
                     "other".to_string()
                 }
             });
-        Some(self.resolve_category(raw_category))
-    }
-
-    pub fn resolve_web_category(&self, normalized_domain: &str) -> ResolvedCategory {
-        self.resolve_tracked_web_category(normalized_domain)
-            .unwrap_or_else(|| self.resolve_category("other".to_string()))
-    }
-
-    pub fn resolve_tracked_web_category(
-        &self,
-        normalized_domain: &str,
-    ) -> Option<ResolvedCategory> {
-        let domain = normalize_domain_key(normalized_domain);
-        if !self.is_web_domain_enabled(&domain) {
-            return None;
-        }
-        let owner = crate::web_links::resolve_owner(&domain, &self.web_sites);
-        let raw_category = if let Some(root) = crate::web_links::group_domain(&owner) {
-            self.web_sites
-                .get(&root)
-                .and_then(|rule| rule.category.clone())
-        } else {
-            self.web_overrides
-                .get(&domain)
-                .and_then(|value| value.category.clone())
-        }
-        .unwrap_or_else(|| "other".to_string());
         Some(self.resolve_category(raw_category))
     }
 
@@ -405,17 +355,13 @@ pub fn normalize_category_id(category: &str) -> &str {
     }
 }
 
-pub fn normalize_domain_key(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
-fn parse_override(raw_value: &str, read_track: bool) -> Option<ClassificationOverride> {
+fn parse_override(raw_value: &str) -> Option<ClassificationOverride> {
     let parsed = serde_json::from_str::<Value>(raw_value).ok()?;
     let enabled = parsed
         .get("enabled")
         .and_then(Value::as_bool)
         .unwrap_or(true)
-        && (!read_track || parsed.get("track").and_then(Value::as_bool).unwrap_or(true));
+        && parsed.get("track").and_then(Value::as_bool).unwrap_or(true);
     let category = parsed
         .get("category")
         .and_then(Value::as_str)
@@ -531,21 +477,13 @@ mod tests {
     }
 
     #[test]
-    fn legacy_categories_resolve_for_apps_domains_and_groups() {
+    fn legacy_categories_resolve_for_apps() {
         let classification = snapshot(&[
             (
                 "__app_override::assistant.exe",
                 r##"{"category":"ai","displayName":"Assistant","color":"#123456"}"##,
             ),
             ("__app_override::player.exe", r#"{"category":"music"}"#),
-            (
-                "__web_domain_override::standalone.test",
-                r#"{"category":"ai"}"#,
-            ),
-            (
-                "__web_site::example.com",
-                r#"{"version":2,"exceptions":[],"category":"music"}"#,
-            ),
             ("__custom_category::custom:research", "1"),
         ]);
         assert_eq!(
@@ -554,14 +492,6 @@ mod tests {
         );
         assert_eq!(
             classification.resolve_session_category("player.exe").id,
-            "video"
-        );
-        assert_eq!(
-            classification.resolve_web_category("standalone.test").id,
-            "office"
-        );
-        assert_eq!(
-            classification.resolve_web_category("www.example.com").id,
             "video"
         );
         assert_eq!(
@@ -655,21 +585,5 @@ mod tests {
         assert!(classification
             .resolve_tracked_session_category("a.exe")
             .is_none());
-    }
-
-    #[test]
-    fn web_exclusion_is_independent_from_app_categories() {
-        let classification = snapshot(&[(
-            "__web_domain_override::Example.COM.",
-            r#"{"category":"development","enabled":false}"#,
-        )]);
-        assert_eq!(
-            classification.resolve_tracked_web_category("example.com"),
-            None
-        );
-        assert_eq!(
-            classification.resolve_session_category("browser.exe").id,
-            "other"
-        );
     }
 }

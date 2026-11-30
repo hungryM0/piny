@@ -286,12 +286,4 @@ fn catalog_rejects_invalid_json_keys_structures_and_argument_types() {
         fs::write(&path, invalid).unwrap();
         assert!(catalog::json(&path).is_err());
     }
-    let production = Catalog::load(repository()).unwrap();
-    let mut bad = production.langs[&production.source].messages.clone();
-    bad.insert("settings.webActivityHelpSteps".into(), json!([null]));
-    assert!(
-        production
-            .validate_messages(&production.source, &bad)
-            .is_err()
-    );
 }

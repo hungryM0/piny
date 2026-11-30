@@ -190,7 +190,6 @@ async fn tracking_runtime_store_and_watchdog_clone_follow_registered_pool_replac
         tracker.normalize_closed_session_durations().await.unwrap(),
         0
     );
-    assert!(!watchdog.seal_interrupted_web_activity(8_000).await.unwrap());
     let facts: Vec<(String, i64, i64, i64)> =
         sqlx::query_as("SELECT exe_name, start_time, end_time, duration FROM sessions")
             .fetch_all(&replacement)

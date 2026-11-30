@@ -18,9 +18,3 @@ pub mod session_title_samples;
 pub mod sessions;
 pub mod settings;
 pub mod tracker_settings;
-pub mod web_activity;
-#[allow(
-    unused_imports,
-    reason = "classification writes also validate website links"
-)]
-pub mod web_links;

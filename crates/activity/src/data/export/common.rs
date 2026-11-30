@@ -116,14 +116,7 @@ fn anonymous_value(
     let end = row.end_time.unwrap_or(row.observed_until);
     let duration = (end - row.start_time).max(0);
     Some(match field {
-        "record_type" => Plain(
-            if row.is_web {
-                "anonymous_web"
-            } else {
-                "anonymous"
-            }
-            .into(),
-        ),
+        "record_type" => Plain("anonymous".into()),
         "category_id" | "source_key" => Plain("anonymous".into()),
         "category" | "source_name" => Plain(crate::domain::localization::text(
             crate::domain::localization::Locale::from_tag(Some(classification.language())),
@@ -286,28 +279,8 @@ pub(super) struct SessionRow {
     continuity_group_start_time: i64,
 }
 
-#[derive(sqlx::FromRow)]
-pub(super) struct WebRow {
-    id: i64,
-    browser_client_id: String,
-    browser_kind: String,
-    browser_exe_name: String,
-    domain: String,
-    normalized_domain: String,
-    url: Option<String>,
-    title: Option<String>,
-    favicon_url: Option<String>,
-    start_time: i64,
-    end_time: Option<i64>,
-    duration: Option<i64>,
-    source: String,
-    created_at: i64,
-    updated_at: i64,
-}
-
 pub(super) enum ExportRow<'a> {
     Session(&'a SessionRow),
-    Web(&'a WebRow),
     Anonymous(&'a AnonymousExportRow),
 }
 
@@ -319,9 +292,7 @@ pub(super) enum ExportFieldType {
 
 pub(super) fn field_type(name: &str) -> ExportFieldType {
     match name {
-        "duration_ms" | "weekday" | "start_hour" | "session_id" | "web_segment_id" => {
-            ExportFieldType::Integer
-        }
+        "duration_ms" | "weekday" | "start_hour" | "session_id" => ExportFieldType::Integer,
         "duration_minutes" => ExportFieldType::Minutes,
         _ => ExportFieldType::Text,
     }
@@ -350,7 +321,7 @@ impl ExportRow<'_> {
     fn timing(&self) -> (i64, Option<i64>, Option<i64>) {
         match self {
             Self::Session(row) => (row.start_time, row.end_time, row.duration),
-            Self::Web(row) => (row.start_time, row.end_time, row.duration),
+
             Self::Anonymous(row) => (
                 row.start_time,
                 row.end_time,
@@ -382,7 +353,7 @@ impl ExportRow<'_> {
             "category" | "category_id" | "category_color" => {
                 let category = match self {
                     Self::Session(row) => classification.resolve_session_category(&row.exe_name),
-                    Self::Web(row) => classification.resolve_web_category(&row.normalized_domain),
+
                     Self::Anonymous(_) => unreachable!(),
                 };
                 Label(match field {
@@ -413,23 +384,7 @@ impl ExportRow<'_> {
                     "source_key" => Text(row.exe_name.to_ascii_lowercase()),
                     _ => return None,
                 },
-                Self::Web(row) => match field {
-                    "record_type" => Plain("web".into()),
-                    "web_segment_id" => Integer(row.id),
-                    "domain" | "source_name" => Text(row.domain.clone()),
-                    "normalized_domain" => Text(row.normalized_domain.clone()),
-                    "url" => Text(row.url.clone()?),
-                    "page_title" => Text(row.title.clone()?),
-                    "browser_client_id" => Text(row.browser_client_id.clone()),
-                    "browser_kind" => Text(row.browser_kind.clone()),
-                    "browser_exe_name" => Text(row.browser_exe_name.clone()),
-                    "favicon_url" => Text(row.favicon_url.clone()?),
-                    "web_source" => Text(row.source.clone()),
-                    "created_at" => Plain(ms_to_datetime_str(row.created_at)),
-                    "updated_at" => Plain(ms_to_datetime_str(row.updated_at)),
-                    "source_key" => Text(row.normalized_domain.to_ascii_lowercase()),
-                    _ => return None,
-                },
+
                 Self::Anonymous(_) => unreachable!(),
             },
         })
@@ -438,20 +393,18 @@ impl ExportRow<'_> {
 
 pub(super) struct ExportRows {
     sessions: Vec<SessionRow>,
-    web: Vec<WebRow>,
     anonymous: Vec<AnonymousExportRow>,
 }
 
 impl ExportRows {
     pub(super) fn len(&self) -> usize {
-        self.sessions.len() + self.web.len() + self.anonymous.len()
+        self.sessions.len() + self.anonymous.len()
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = ExportRow<'_>> {
         self.sessions
             .iter()
             .map(ExportRow::Session)
-            .chain(self.web.iter().map(ExportRow::Web))
             .chain(self.anonymous.iter().map(ExportRow::Anonymous))
     }
 }
@@ -464,9 +417,6 @@ pub(super) async fn load_rows(
         sessions: load_sessions(pool, filter)
             .await
             .map_err(|error| format!("failed to read sessions: {error}"))?,
-        web: load_web_activity(pool, filter)
-            .await
-            .map_err(|error| format!("failed to read web activity: {error}"))?,
         anonymous: load_anonymous_activity(pool, filter).await?,
     })
 }
@@ -480,25 +430,6 @@ pub(super) async fn load_sessions(
         "SELECT id, app_name, exe_name, window_title, start_time, end_time, duration,
                 COALESCE(continuity_group_start_time, start_time) AS continuity_group_start_time
          FROM sessions {} ORDER BY id ASC",
-        clause
-    );
-    let mut query = sqlx::query_as(sqlx::AssertSqlSafe(sql));
-    for param in params {
-        query = query.bind(param);
-    }
-    query.fetch_all(pool).await
-}
-
-pub(super) async fn load_web_activity(
-    pool: &Pool<Sqlite>,
-    filter: ExportTimeFilter,
-) -> Result<Vec<WebRow>, sqlx::Error> {
-    let (clause, params) = build_overlap_where_clause(filter);
-    let sql = format!(
-        "SELECT id, browser_client_id, browser_kind, browser_exe_name, domain,
-                normalized_domain, url, title, favicon_url, start_time, end_time,
-                duration, source, created_at, updated_at
-         FROM web_activity_segments {} ORDER BY id ASC",
         clause
     );
     let mut query = sqlx::query_as(sqlx::AssertSqlSafe(sql));
@@ -525,13 +456,13 @@ mod tests {
     #[test]
     fn duplicate_export_fields_are_deduped_in_user_order() {
         let fields = vec![
-            "url".to_string(),
-            "url".to_string(),
+            "window_title".to_string(),
+            "window_title".to_string(),
             "record_type".to_string(),
         ];
         assert_eq!(
             resolve_export_fields(Some(&fields)).unwrap(),
-            vec!["url", "record_type"]
+            vec!["window_title", "record_type"]
         );
     }
 

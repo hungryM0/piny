@@ -4,8 +4,6 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "camelCase", tag = "kind", content = "key")]
 pub enum Target {
     App(String),
-    Web(String),
-    Group(String),
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Debug)]

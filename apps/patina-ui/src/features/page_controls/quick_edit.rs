@@ -7,7 +7,6 @@ pub(crate) struct Closed(pub bool);
 pub(crate) struct QuickEdit {
     client: Rc<Client>,
     key: String,
-    web: bool,
     position: Point<Pixels>,
     focus: FocusHandle,
     rules: Option<ClassificationRules>,
@@ -23,7 +22,6 @@ impl QuickEdit {
         client: Rc<Client>,
         key: String,
         name: String,
-        web: bool,
         position: Point<Pixels>,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -50,7 +48,6 @@ impl QuickEdit {
         Self {
             client,
             key,
-            web,
             position,
             focus,
             rules: None,
@@ -72,36 +69,20 @@ impl QuickEdit {
         if category.is_none() && name.encode_utf16().count() > 80 {
             return;
         }
-        let mut apps = Vec::new();
-        let web = if self.web {
-            let mut draft = rules.websites.clone();
-            let Some(mut rule) = draft.cards().into_iter().find(|r| r.identity == self.key) else {
-                return;
-            };
-            if let Some(category) = category {
-                rule.category = category;
-            } else {
-                rule.name = name;
-            }
-            draft.assign(&rule);
-            Some(draft)
-        } else {
-            let Some(mut rule) = rules.apps.iter().find(|r| r.exe == self.key).cloned() else {
-                return;
-            };
-            if let Some(category) = category {
-                rule.category = category;
-            } else {
-                rule.name = name;
-            }
-            apps.push(rule);
-            None
+        let Some(mut rule) = rules.apps.iter().find(|r| r.exe == self.key).cloned() else {
+            return;
         };
+        if let Some(category) = category {
+            rule.category = category;
+        } else {
+            rule.name = name;
+        }
+
         self.busy = true;
         self.error = false;
         let write = self
             .client
-            .save_classification_rules(apps, web, Vec::new(), Vec::new());
+            .save_classification_rules(vec![rule], Vec::new(), Vec::new());
         cx.spawn(async move |view, cx| {
             let result = write.await;
             let _ = view.update(cx, |this, cx| {

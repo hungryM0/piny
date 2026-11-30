@@ -413,7 +413,6 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
         .build()?;
     rt.block_on(async {
         let mut db = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
-        super::history_timeline::enable_web_history(&mut db).await?;
         sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES ('studio.exe','Studio',?,?,300000)")
             .bind(old_start).bind(old_start+300000).execute(&mut db).await?;
         sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES ('studio.exe','Studio',?,?,600000)")
@@ -433,7 +432,7 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
     wait("overview loaded", || named(hwnd, "Total ･ 1h 40m"))?;
     overview_heat_layout(hwnd, activity_date)?;
     select_segment(hwnd, "Details")?;
-    for label in ["Apps", "Categories", "Web", "Daily", "Weekly"] {
+    for label in ["Apps", "Categories", "Daily", "Weekly"] {
         let option = wait(label, || segment(hwnd, label))?;
         super::assert_control_height(hwnd, &option, 28)?;
     }
@@ -577,23 +576,8 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
         heat_selected("Weekly").is_some(),
         "year switch must preserve granularity"
     );
-    select_segment(hwnd, "Web")?;
-    wait("empty web heatmap ready", || {
-        enabled("Switch to earlier range")
-    })?;
-    activate_control(
-        hwnd,
-        &heat_button("Switch to earlier range").ok_or("web year")?,
-        true,
-    )?;
-    wait("empty web earliest year", || {
-        disabled("Switch to earlier range")
-    })?;
-    assert!(named(hwnd, "Total ･ 0s").is_some());
-    assert!(
-        heat_selected("Weekly").is_some(),
-        "destination mode must preserve granularity"
-    );
+    select_segment(hwnd, "Categories")?;
+    assert!(heat_selected("Weekly").is_some());
     let tray = window(host.0.id(), w!("Patina Tray")).ok_or("tray")?;
     command(tray, 2)?;
     assert!(wait("exit", || host.0.try_wait().ok().flatten())?.success());
@@ -612,14 +596,6 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
     seed(&db)?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let mut conn =
-                SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
-            history_timeline::enable_web_history(&mut conn).await
-        })?;
     let launch = || {
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
@@ -660,7 +636,6 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     wait("categories after page switch", || {
         selected_segment(hwnd, "Categories")
     })?;
-    select_segment(hwnd, "Web")?;
     let tray = wait("tray", || window(pid, w!("Patina Tray")))?;
     press(hwnd, "Close window")?;
     wait("main released", || main_window(pid).is_none().then_some(()))?;
@@ -669,7 +644,9 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     wait("details after tray reopen", || {
         selected_segment(hwnd, "Details")
     })?;
-    wait("web after tray reopen", || selected_segment(hwnd, "Web"))?;
+    wait("categories after tray reopen", || {
+        selected_segment(hwnd, "Categories")
+    })?;
     labels(hwnd, ToggleState_On)?;
     command(tray, 2)?;
     assert!(wait("complete exit", || host.0.try_wait().ok().flatten())?.success());
@@ -679,7 +656,9 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     wait("details after restart", || {
         selected_segment(hwnd, "Details")
     })?;
-    wait("web after restart", || selected_segment(hwnd, "Web"))?;
+    wait("categories after restart", || {
+        selected_segment(hwnd, "Categories")
+    })?;
     labels(hwnd, ToggleState_On)?;
     click(hwnd, "Navigation labels")?;
     labels(hwnd, ToggleState_Off)?;
@@ -696,7 +675,7 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     labels(hwnd, ToggleState_Off)?;
     select_segment(hwnd, "Details")?;
     wait("overview retained the last detail kind", || {
-        selected_segment(hwnd, "Web")
+        selected_segment(hwnd, "Categories")
     })?;
     click(hwnd, "History")?;
     wait("History restores Today's hourly mode after restart", || {

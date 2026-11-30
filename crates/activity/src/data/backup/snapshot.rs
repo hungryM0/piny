@@ -1026,7 +1026,7 @@ mod tests {
             .execute(&pool)
             .await
             .expect("insert external hour bucket");
-            crate::data::repositories::anonymous_activity::observe(&pool, 30, true)
+            crate::data::repositories::anonymous_activity::observe(&pool, 30)
                 .await
                 .unwrap();
             crate::data::repositories::anonymous_activity::seal(&pool, 60)

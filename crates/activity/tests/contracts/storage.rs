@@ -54,7 +54,7 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
                 ),
             }))
             .await?;
-        assert_eq!(response!(reply, ExportCount), 3);
+        assert_eq!(response!(reply, ExportCount), 2);
     }
 
     let mut csv = csv::Reader::from_path(root.path().join("csv"))?;
@@ -72,34 +72,23 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
         ),
         ("  ", "app.exe")
     );
+    assert!(!headers.iter().any(|field| field == "page_title"));
     assert_eq!(
         (
-            &rows[1][index("page_title")],
+            &rows[1][index("record_type")],
             &rows[1][index("duration_minutes")]
         ),
-        ("A|B", "0.206")
-    );
-    assert_eq!(
-        (
-            &rows[2][index("record_type")],
-            &rows[2][index("duration_minutes")]
-        ),
-        ("anonymous_web", "0.5")
+        ("anonymous", "0.5")
     );
 
     let markdown = fs::read_to_string(root.path().join("markdown"))?;
     let rows: Vec<_> = markdown
         .lines()
-        .filter(|line| {
-            ["| session |", "| web |", "| anonymous\\_web |"]
-                .iter()
-                .any(|prefix| line.starts_with(prefix))
-        })
+        .filter(|line| line.starts_with("| session |") || line.starts_with("| anonymous |"))
         .collect();
-    assert_eq!(rows.len(), 3);
-    assert!(rows[0].starts_with("| web |") && rows[0].contains(r"A\|B"));
-    assert!(rows[1].starts_with("| session |") && rows[1].contains("|   =1+1 | APP.EXE | — |"));
-    assert!(rows[2].contains("| 0.5 |"));
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].starts_with("| session |") && rows[0].contains("|   =1+1 | APP.EXE | — |"));
+    assert!(rows[1].contains("| 0.5 |"));
 
     let batch =
         ParquetRecordBatchReaderBuilder::try_new(fs::File::open(root.path().join("parquet"))?)?
@@ -112,24 +101,21 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
         .as_any()
         .downcast_ref::<Int64Array>()
         .unwrap();
-    assert_eq!(ids.iter().collect::<Vec<_>>(), [Some(7), None, None]);
+    assert_eq!(ids.iter().collect::<Vec<_>>(), [Some(7), None]);
     let titles = batch
         .column_by_name("window_title")
         .unwrap()
         .as_any()
         .downcast_ref::<StringArray>()
         .unwrap();
-    assert_eq!(titles.iter().collect::<Vec<_>>(), [Some("  "), None, None]);
+    assert_eq!(titles.iter().collect::<Vec<_>>(), [Some("  "), None]);
     let minutes = batch
         .column_by_name("duration_minutes")
         .unwrap()
         .as_any()
         .downcast_ref::<Float64Array>()
         .unwrap();
-    assert_eq!(
-        minutes.iter().collect::<Vec<_>>(),
-        [Some(1.0), Some(12345.0 / 60000.0), Some(0.5)]
-    );
+    assert_eq!(minutes.iter().collect::<Vec<_>>(), [Some(1.0), Some(0.5)]);
     assert_eq!(
         batch.num_columns(),
         patina_activity::ALL_EXPORT_FIELDS.len()
@@ -146,17 +132,17 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
             .fetch_one(&mut sqlite)
             .await?;
     assert_eq!(session, (7, "  =1+1".into(), "  ".into()));
-    let web: (i64, String, f64) = sqlx::query_as(
-        "SELECT web_segment_id, page_title, duration_minutes FROM web_activity_segments",
+    let archived_table_exported: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='web_activity_segments')",
     )
     .fetch_one(&mut sqlite)
     .await?;
-    assert_eq!(web, (9, "A|B".into(), 12345.0 / 60000.0));
+    assert!(!archived_table_exported);
     let anonymous: (String, f64, Option<String>) =
         sqlx::query_as("SELECT record_type, duration_minutes, app_name FROM anonymous_activity")
             .fetch_one(&mut sqlite)
             .await?;
-    assert_eq!(anonymous, ("anonymous_web".into(), 0.5, None));
+    assert_eq!(anonymous, ("anonymous".into(), 0.5, None));
     sqlite.close().await?;
     pool.close().await;
     Ok(())
@@ -264,7 +250,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         rt.block_on(navigation.main_navigation())?,
         MainNavigation::default()
     );
-    assert_eq!(rt.block_on(navigation.history_modes(None))?.0, [2, 1]);
+    assert_eq!(rt.block_on(navigation.history_modes(None))?, [0, 1]);
     rt.block_on(
         sqlx::raw_sql(
             "DELETE FROM settings WHERE key='hourly_activity_chart_mode';
@@ -276,11 +262,20 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         rt.block_on(navigation.main_navigation())?
             .hourly_by_category
     );
-    assert_eq!(rt.block_on(navigation.history_modes(None))?.0, [1, 2]);
+    assert_eq!(rt.block_on(navigation.history_modes(None))?, [1, 0]);
+    rt.block_on(
+        sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_data_kind',?)")
+            .bind(r#""Web""#)
+            .execute(&pool),
+    )?;
+    assert_eq!(
+        rt.block_on(navigation.main_navigation())?.data_kind,
+        patina_activity_model::SeriesKind::App
+    );
     let history = MainNavigation {
         section: MainSection::History,
         data_detailed: true,
-        data_kind: patina_activity_model::SeriesKind::Web,
+        data_kind: patina_activity_model::SeriesKind::Category,
         sidebar_labels: true,
         hourly_by_category: true,
     };

@@ -17,14 +17,9 @@ pub(super) async fn load(
     locale: crate::Locale,
 ) -> Result<Trends, String> {
     let now = unix_timestamp_millis_i64();
-    let earliest = if kind == SeriesKind::Web {
-        sqlx::query_scalar::<_, Option<i64>>("SELECT MIN(t) FROM (SELECT MIN(start_time) t FROM web_activity_segments UNION ALL SELECT MIN(start_time) t FROM anonymous_activity WHERE is_web=1)")
-            .fetch_one(&pool).await.map_err(|e| e.to_string())?
-    } else {
-        earliest_activity_start(&pool)
-            .await
-            .map_err(|e| e.to_string())?
-    };
+    let earliest = earliest_activity_start(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let (from, to) = match range {
         Some((a, b)) => (local_day_range_at(a)?.0, local_day_range_at(b)?.1.min(now)),
         None => (local_day_range_at(earliest.unwrap_or(now))?.0, now),
@@ -53,162 +48,73 @@ pub(super) async fn load(
             daily: BTreeMap::new(),
             color: 0x8f98a8,
             custom_color: None,
-            favicon: None,
         });
         *series.daily.entry(index).or_default() += duration;
     };
-    if kind == SeriesKind::Web {
-        let snapshot =
-            crate::data::repositories::web_links::recent_snapshot_in_tx(&mut tx, from, to, now)
-                .await?;
-        tx.commit().await.map_err(|e| e.to_string())?;
-        let mut names = BTreeMap::new();
-        let mut icons: Vec<_> = snapshot
-            .favicons
-            .iter()
-            .filter(|(domain, _)| mapping.is_web_domain_enabled(domain))
-            .collect();
-        icons.sort_by(|(a, _), (b, _)| {
-            snapshot
-                .totals
-                .get(*b)
-                .cmp(&snapshot.totals.get(*a))
-                .then(a.cmp(b))
-        });
-        let mut owner_icons = BTreeMap::new();
-        for (domain, icon) in icons {
-            owner_icons
-                .entry(crate::domain::web_links::resolve_owner(
-                    domain,
-                    &snapshot.rules,
-                ))
-                .or_insert(icon);
+    let records = load_range_in_tx(&mut tx, from, to, &days, now)
+        .await?
+        .records;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    let mut add_span = |key: String, name: String, start: i64, end: i64| {
+        let mut a = start.max(from);
+        let end = end.min(to);
+        while a < end {
+            let i = days.partition_point(|d| *d <= a);
+            let b = days.get(i).copied().unwrap_or(to).min(end);
+            add(key.clone(), name.clone(), a, b - a);
+            a = b;
         }
-        let mut seen_domains = std::collections::HashSet::new();
-        // The last enabled segment supplies a linked site's display metadata.
-        for r in snapshot.segments.iter().flatten().rev() {
-            if !seen_domains.insert(r.normalized_domain.as_str())
-                || !mapping.is_web_domain_enabled(&r.normalized_domain)
-            {
-                continue;
-            }
-            let key =
-                crate::domain::web_links::resolve_owner(&r.normalized_domain, &snapshot.rules);
-            if names.contains_key(&key) {
-                continue;
-            }
-            let root = crate::domain::web_links::group_domain(&key);
-            let rule = root.as_ref().and_then(|root| snapshot.rules.get(root));
-            let raw = snapshot.overrides.get(&r.normalized_domain);
-            let name = if root.is_some() {
-                rule.and_then(|r| r.display_name.as_deref())
-            } else {
-                raw.and_then(|v| v.get("displayName"))
-                    .and_then(|v| v.as_str())
-            }
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| root.clone().unwrap_or_else(|| r.normalized_domain.clone()));
-            let custom = if root.is_some() {
-                rule.and_then(|r| r.color.as_deref())
-            } else {
-                raw.and_then(|v| v.get("color")).and_then(|v| v.as_str())
-            }
-            .and_then(super::today::parse_color);
-            let category = mapping.resolve_web_category(&r.normalized_domain);
-            let fallback = if category.id == "other" {
-                crate::color::web_color(&key)
-            } else {
-                super::today::parse_color(&category.color).unwrap_or(0x8f98a8)
-            };
-            let favicon = owner_icons.remove(&key).cloned();
-            appearance.insert(key.clone(), (fallback, custom, favicon));
-            names.insert(key, name);
-        }
-        let mut bounds = days.clone();
-        bounds.push(to);
-        for record in
-            crate::data::web_range::aggregate_website_snapshot(&snapshot, &mapping, &bounds)
-        {
-            let name = names
-                .get(&record.normalized_domain)
-                .cloned()
-                .unwrap_or_else(|| crate::text(locale, "common.anonymousActivity"));
-            add(
-                record.normalized_domain,
-                name,
-                record.bucket_start_ms,
-                record.duration_ms,
+    };
+    for r in records {
+        if r.anonymous {
+            add_span(
+                ANONYMOUS_ACTIVITY_KEY.into(),
+                crate::text(locale, "common.anonymousActivity"),
+                r.start_time,
+                r.end_time,
             );
+            continue;
         }
-    } else {
-        let records = load_range_in_tx(&mut tx, from, to, &days, now)
-            .await?
-            .records;
-        tx.commit().await.map_err(|e| e.to_string())?;
-        let mut add_span = |key: String, name: String, start: i64, end: i64| {
-            let mut a = start.max(from);
-            let end = end.min(to);
-            while a < end {
-                let i = days.partition_point(|d| *d <= a);
-                let b = days.get(i).copied().unwrap_or(to).min(end);
-                add(key.clone(), name.clone(), a, b - a);
-                a = b;
-            }
+        let Some(cat) = mapping.resolve_tracked_session_category(&r.exe_name) else {
+            continue;
         };
-        for r in records {
-            if r.anonymous {
-                add_span(
-                    ANONYMOUS_ACTIVITY_KEY.into(),
-                    crate::text(locale, "common.anonymousActivity"),
-                    r.start_time,
-                    r.end_time,
-                );
-                continue;
-            }
-            let Some(cat) = mapping.resolve_tracked_session_category(&r.exe_name) else {
-                continue;
-            };
-            let (key, name) = if kind == SeriesKind::Category {
-                appearance.insert(
-                    cat.id.clone(),
-                    (
-                        super::today::parse_color(&cat.color).unwrap_or(0x8f98a8),
-                        None,
-                        None,
-                    ),
-                );
-                (cat.id, cat.label)
+        let (key, name) = if kind == SeriesKind::Category {
+            appearance.insert(
+                cat.id.clone(),
+                (
+                    super::today::parse_color(&cat.color).unwrap_or(0x8f98a8),
+                    None,
+                ),
+            );
+            (cat.id, cat.label)
+        } else {
+            let key = mapping.app_owner(&r.exe_name);
+            let (custom, color) = mapping.app_appearance(&key);
+            let custom_color = color.and_then(super::today::parse_color);
+            let fallback = if cat.id == "other" {
+                crate::color::app_color(&key)
             } else {
-                let key = mapping.app_owner(&r.exe_name);
-                let (custom, color) = mapping.app_appearance(&key);
-                let custom_color = color.and_then(super::today::parse_color);
-                let fallback = if cat.id == "other" {
-                    crate::color::app_color(&key)
-                } else {
-                    super::today::parse_color(&cat.color).unwrap_or(0x8f98a8)
-                };
-                appearance.insert(key.clone(), (fallback, custom_color, None));
-                let name = custom
-                    .unwrap_or_else(|| {
-                        if key.eq_ignore_ascii_case(&r.exe_name) && !r.app_name.is_empty() {
-                            &r.app_name
-                        } else {
-                            key.trim_end_matches(".exe")
-                        }
-                    })
-                    .to_owned();
-                (key, name)
+                super::today::parse_color(&cat.color).unwrap_or(0x8f98a8)
             };
-            add_span(key, name, r.start_time.max(from), r.end_time);
-        }
+            appearance.insert(key.clone(), (fallback, custom_color));
+            let name = custom
+                .unwrap_or_else(|| {
+                    if key.eq_ignore_ascii_case(&r.exe_name) && !r.app_name.is_empty() {
+                        &r.app_name
+                    } else {
+                        key.trim_end_matches(".exe")
+                    }
+                })
+                .to_owned();
+            (key, name)
+        };
+        add_span(key, name, r.start_time.max(from), r.end_time);
     }
     let mut series: Vec<_> = values.into_values().collect();
     for series in &mut series {
-        if let Some((color, custom, favicon)) = appearance.remove(&series.key) {
+        if let Some((color, custom)) = appearance.remove(&series.key) {
             series.color = color;
             series.custom_color = custom;
-            series.favicon = favicon;
         }
     }
     series.sort_by_cached_key(|s| std::cmp::Reverse(s.daily.values().sum::<i64>()));

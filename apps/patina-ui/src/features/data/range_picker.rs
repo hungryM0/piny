@@ -271,7 +271,6 @@ impl DataPage {
                     RangeTarget::Destination => match self.data_kind {
                         SeriesKind::App => "accessibility.data.appTrendRange",
                         SeriesKind::Category => "accessibility.data.categoryTrendRange",
-                        SeriesKind::Web => "accessibility.data.webTrendRange",
                     },
                 },
             ))

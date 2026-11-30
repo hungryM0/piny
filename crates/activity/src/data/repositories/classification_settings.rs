@@ -2,11 +2,11 @@ use crate::data::sqlite_error::SqliteOperationError;
 use crate::domain::activity_read_model::{
     resolve_activity_precedence, ActivityOrigin, OwnedActivityRange,
 };
+pub use crate::domain::classification::APP_OVERRIDE_KEY_PREFIX;
 use crate::domain::classification::{
     ClassificationSnapshot, CATEGORY_COLOR_OVERRIDE_KEY_PREFIX, CATEGORY_DEFINITION_KEY_PREFIX,
     CATEGORY_LABEL_OVERRIDE_KEY_PREFIX, DELETED_CATEGORY_KEY_PREFIX,
 };
-pub use crate::domain::classification::{APP_OVERRIDE_KEY_PREFIX, WEB_DOMAIN_OVERRIDE_KEY_PREFIX};
 use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::HashMap;
 
@@ -147,7 +147,6 @@ pub async fn load_classification_snapshot_in_tx(
 ) -> Result<ClassificationSnapshot, String> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(classification_settings_query()))
         .bind(format!("{APP_OVERRIDE_KEY_PREFIX}%"))
-        .bind(format!("{WEB_DOMAIN_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_LABEL_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_COLOR_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_DEFINITION_KEY_PREFIX}%"))
@@ -165,7 +164,6 @@ async fn load_classification_setting_rows(
 ) -> Result<Vec<(String, String)>, String> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(classification_settings_query()))
         .bind(format!("{APP_OVERRIDE_KEY_PREFIX}%"))
-        .bind(format!("{WEB_DOMAIN_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_LABEL_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_COLOR_OVERRIDE_KEY_PREFIX}%"))
         .bind(format!("{CATEGORY_DEFINITION_KEY_PREFIX}%"))
@@ -184,8 +182,7 @@ fn classification_settings_query() -> String {
      WHERE key = 'language'
         OR key GLOB '__category_default_color_assignment::*'
         OR substr(key,1,12) = '__app_link::'
-        OR substr(key,1,12) = '__web_site::'
-        OR key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ?"
+        OR key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ? OR key LIKE ?"
         .to_string()
 }
 
@@ -216,13 +213,7 @@ pub async fn apply_classification_setting_mutations_in_tx(
 ) -> Result<(), SqliteOperationError> {
     for mutation in mutations {
         validate_classification_setting_mutation(mutation)?;
-        if mutation
-            .key
-            .starts_with(crate::domain::web_links::SETTING_PREFIX)
-        {
-            super::web_links::apply_change(tx, &mutation.key, mutation.value.as_deref()).await?;
-            continue;
-        }
+
         if mutation.key.starts_with(super::app_links::APP_LINK_PREFIX) {
             super::app_links::apply_change(tx, &mutation.key, mutation.value.as_deref()).await?;
             continue;
@@ -254,9 +245,6 @@ pub async fn apply_classification_setting_mutations_in_tx(
         .map_err(|message| {
             SqliteOperationError::invalid_input("validate application associations", message)
         })?;
-    super::web_links::load_in_tx(tx).await.map_err(|message| {
-        SqliteOperationError::invalid_input("validate website associations", message)
-    })?;
     Ok(())
 }
 
@@ -271,20 +259,14 @@ fn validate_classification_setting_mutation(
     }
 
     if let Some(value) = &mutation.value {
-        if value.len() > MAX_SETTING_VALUE_LEN
-            && !mutation
-                .key
-                .starts_with(crate::domain::web_links::SETTING_PREFIX)
-        {
+        if value.len() > MAX_SETTING_VALUE_LEN {
             return Err(SqliteOperationError::invalid_input(
                 "validate classification setting",
                 format!("value is too large for key `{}`", mutation.key),
             ));
         }
 
-        if mutation.key.starts_with(APP_OVERRIDE_KEY_PREFIX)
-            || mutation.key.starts_with(WEB_DOMAIN_OVERRIDE_KEY_PREFIX)
-        {
+        if mutation.key.starts_with(APP_OVERRIDE_KEY_PREFIX) {
             serde_json::from_str::<serde_json::Value>(value).map_err(|error| {
                 SqliteOperationError::invalid_input(
                     "validate classification setting",
@@ -304,9 +286,7 @@ fn is_allowed_classification_setting_key(key: &str) -> bool {
 
     [
         super::app_links::APP_LINK_PREFIX,
-        crate::domain::web_links::SETTING_PREFIX,
         APP_OVERRIDE_KEY_PREFIX,
-        WEB_DOMAIN_OVERRIDE_KEY_PREFIX,
         CATEGORY_COLOR_OVERRIDE_KEY_PREFIX,
         CATEGORY_LABEL_OVERRIDE_KEY_PREFIX,
         CATEGORY_DEFAULT_COLOR_ASSIGNMENT_KEY_PREFIX,

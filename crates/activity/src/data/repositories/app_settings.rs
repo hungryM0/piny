@@ -1,7 +1,6 @@
 use crate::data::sqlite_error::SqliteOperationError;
 use crate::domain::settings::{
     parse_boolean_setting, DesktopBehaviorSettings, RemoteStatusBridgeSettings,
-    WebActivityBridgeSettings, WebActivitySettings,
 };
 use sqlx::{Pool, Row, Sqlite};
 
@@ -10,9 +9,6 @@ const CLOSE_BEHAVIOR_KEY: &str = "close_behavior";
 const LAUNCH_AT_LOGIN_KEY: &str = "launch_at_login";
 const START_MINIMIZED_KEY: &str = "start_minimized";
 const LANGUAGE_KEY: &str = "language";
-const WEB_ACTIVITY_ENABLED_KEY: &str = "web_activity_enabled";
-const WEB_ACTIVITY_PORT_KEY: &str = "web_activity_port";
-const WEB_ACTIVITY_TOKEN_KEY: &str = "web_activity_token";
 const REMOTE_STATUS_BRIDGE_ENABLED_KEY: &str = "remote_status_bridge_enabled";
 const REMOTE_STATUS_BRIDGE_URL_KEY: &str = "remote_status_bridge_url";
 const REMOTE_STATUS_BRIDGE_TOKEN_KEY: &str = "remote_status_bridge_token";
@@ -23,29 +19,6 @@ const MAX_APP_SETTING_VALUE_LEN: usize = 4096;
 pub struct AppSettingMutation {
     pub key: String,
     pub value: String,
-}
-
-pub async fn migrate_history_timeline_mode(
-    pool: &Pool<Sqlite>,
-    legacy: &str,
-) -> Result<String, String> {
-    if !matches!(legacy, "app" | "category" | "web") {
-        return Err("Invalid history timeline mode".into());
-    }
-    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO settings(key,value) VALUES('history_timeline_mode',?) ON CONFLICT(key) DO NOTHING")
-        .bind(legacy).execute(&mut *tx).await.map_err(|error| error.to_string())?;
-    let value: String =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key='history_timeline_mode'")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| error.to_string())?;
-    tx.commit().await.map_err(|error| error.to_string())?;
-    Ok(if matches!(value.as_str(), "app" | "category" | "web") {
-        value
-    } else {
-        "app".into()
-    })
 }
 
 pub async fn load_desktop_behavior_settings(
@@ -159,29 +132,6 @@ pub(crate) async fn commit_app_setting_mutations_in_tx(
                 })?;
             }
         }
-        if (mutation.key == WEB_ACTIVITY_ENABLED_KEY
-            && !crate::domain::settings::parse_boolean_setting(&mutation.value, false))
-            || (mutation.key == WEB_ACTIVITY_TOKEN_KEY && mutation.value.trim().is_empty())
-        {
-            super::web_activity::end_active_segment_tx(
-                tx,
-                crate::platform::clock::unix_timestamp_millis_i64(),
-            )
-            .await
-            .map_err(|error| {
-                SqliteOperationError::from_sqlx("seal disabled web tracking", error)
-            })?;
-            if anonymous_available {
-                super::anonymous_activity::seal_web_tx(
-                    tx,
-                    crate::platform::clock::unix_timestamp_millis_i64(),
-                )
-                .await
-                .map_err(|error| {
-                    SqliteOperationError::from_sqlx("seal disabled anonymous web activity", error)
-                })?;
-            }
-        }
     }
 
     Ok(())
@@ -222,83 +172,16 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
             | "window_scale"
             | "language"
             | "hourly_activity_chart_mode"
-            | "history_timeline_mode"
-            | "classification_object_mode"
             | "color_scheme_light"
             | "color_scheme_dark"
             | "launch_at_login"
             | "start_minimized"
             | "onboarding_completed"
-            | "web_activity_enabled"
-            | "web_activity_port"
-            | "web_activity_token"
             | "remote_status_bridge_enabled"
             | "remote_status_bridge_url"
             | "remote_status_bridge_token"
             | "remote_status_bridge_machine_id"
     )
-}
-
-pub async fn load_web_activity_bridge_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<WebActivityBridgeSettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?)")
-        .bind(WEB_ACTIVITY_PORT_KEY)
-        .bind(WEB_ACTIVITY_ENABLED_KEY)
-        .bind(WEB_ACTIVITY_TOKEN_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut port: Option<String> = None;
-    let mut web_activity_enabled: Option<String> = None;
-    let mut web_activity_token: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            WEB_ACTIVITY_PORT_KEY => port = Some(value),
-            WEB_ACTIVITY_ENABLED_KEY => web_activity_enabled = Some(value),
-            WEB_ACTIVITY_TOKEN_KEY => web_activity_token = Some(value),
-            _ => {}
-        }
-    }
-
-    Ok(WebActivityBridgeSettings::from_storage_values(
-        port.as_deref(),
-        web_activity_enabled.as_deref(),
-        web_activity_token.as_deref(),
-    ))
-}
-
-pub async fn load_web_activity_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<WebActivitySettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?)")
-        .bind(WEB_ACTIVITY_ENABLED_KEY)
-        .bind(WEB_ACTIVITY_TOKEN_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut enabled: Option<String> = None;
-    let mut token: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            WEB_ACTIVITY_ENABLED_KEY => enabled = Some(value),
-            WEB_ACTIVITY_TOKEN_KEY => token = Some(value),
-            _ => {}
-        }
-    }
-
-    Ok(WebActivitySettings::from_storage_values(
-        enabled.as_deref(),
-        token.as_deref(),
-    ))
 }
 
 pub async fn load_remote_status_bridge_settings(
@@ -590,75 +473,6 @@ mod tests {
         assert_eq!(settings.url, "wss://worker.example/ws");
         assert_eq!(settings.token, "secret");
         assert_eq!(settings.machine_id, "machine-1");
-    }
-    #[tokio::test]
-    async fn disabling_web_recording_seals_only_web_and_rolls_back_on_failure() {
-        for (key, value) in [("web_activity_enabled", "0"), ("web_activity_token", "")] {
-            let pool = setup_test_db().await;
-            for migration in crate::data::schema::tracker_migrations() {
-                pool.execute(migration.sql).await.unwrap();
-            }
-            let start = crate::platform::clock::unix_timestamp_millis_i64() - 5_000;
-            pool.execute("INSERT INTO settings(key,value) VALUES('web_activity_enabled','1'),('web_activity_token','test')").await.unwrap();
-            super::super::sessions::start_session(&pool, "Chrome", "chrome.exe", "", start, start)
-                .await
-                .unwrap();
-            sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,source,created_at,updated_at) VALUES('test','chrome','chrome.exe','example.com','example.com',?,'browser-extension',?,?)")
-                .bind(start).bind(start).bind(start).execute(&pool).await.unwrap();
-            pool.execute("CREATE TRIGGER reject_web_stop BEFORE UPDATE OF end_time ON web_activity_segments BEGIN SELECT RAISE(ABORT,'failure'); END").await.unwrap();
-            let mutation = AppSettingMutation {
-                key: key.into(),
-                value: value.into(),
-            };
-            assert!(
-                commit_app_setting_mutations(&pool, std::slice::from_ref(&mutation))
-                    .await
-                    .is_err()
-            );
-            let saved: String = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
-                .bind(key)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert_eq!(
-                saved,
-                if key == "web_activity_enabled" {
-                    "1"
-                } else {
-                    "test"
-                }
-            );
-            pool.execute("DROP TRIGGER reject_web_stop").await.unwrap();
-            let before = crate::platform::clock::unix_timestamp_millis_i64();
-            commit_app_setting_mutations(&pool, &[mutation])
-                .await
-                .unwrap();
-            let after = crate::platform::clock::unix_timestamp_millis_i64();
-            let end: Option<i64> = sqlx::query_scalar("SELECT end_time FROM web_activity_segments")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert!(end.is_some_and(|end| end >= before && end <= after));
-            assert!(super::super::sessions::load_active_session(&pool)
-                .await
-                .unwrap()
-                .is_some());
-            commit_app_setting_mutations(
-                &pool,
-                &[AppSettingMutation {
-                    key: key.into(),
-                    value: saved,
-                }],
-            )
-            .await
-            .unwrap();
-            let restored_end: Option<i64> =
-                sqlx::query_scalar("SELECT end_time FROM web_activity_segments")
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(restored_end, end);
-        }
     }
 
     #[tokio::test]

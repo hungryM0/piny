@@ -7,10 +7,6 @@ pub fn app_color(key: &str) -> u32 {
     identity_color("app:", &key)
 }
 
-pub fn web_color(key: &str) -> u32 {
-    identity_color("web:", &key.trim().to_lowercase())
-}
-
 fn identity_color(kind: &str, key: &str) -> u32 {
     const COLORS: [u32; 7] = [
         0x36ac7e, 0x4790cf, 0x6f7ae6, 0xb07e55, 0x35a69e, 0xc56a73, 0x8c6fa1,

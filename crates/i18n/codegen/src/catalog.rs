@@ -248,35 +248,6 @@ fn fields(v: &Value, required: &[&str], optional: &[&str]) -> Result<()> {
     }
     Ok(())
 }
-fn help_steps(v: &Value) -> Result<()> {
-    for step in array(v)? {
-        fields(
-            step,
-            &["title", "description", "details"],
-            &["showStoreBadges"],
-        )?;
-        string(&step["title"])?;
-        string(&step["description"])?;
-        if let Some(b) = step.get("showStoreBadges")
-            && !b.is_boolean()
-        {
-            return Err("invalid badge flag".into());
-        }
-        for detail in array(&step["details"])? {
-            if detail.is_string() {
-                continue;
-            }
-            fields(detail, &["text", "links"], &[])?;
-            string(&detail["text"])?;
-            for link in array(&detail["links"])? {
-                fields(link, &["label", "href"], &[])?;
-                string(&link["label"])?;
-                string(&link["href"])?;
-            }
-        }
-    }
-    Ok(())
-}
 fn validate_value(schema: &Value, v: &Value, categories: &BTreeSet<&str>) -> Result<()> {
     match string(&schema["kind"])? {
         "string" => {
@@ -292,7 +263,6 @@ fn validate_value(schema: &Value, v: &Value, categories: &BTreeSet<&str>) -> Res
                 string(x)?;
             }
         }
-        "data" if schema["validator"] == "webActivityHelpSteps" => help_steps(v)?,
         "message" => {
             fields(v, &["$type", "body"], &[])?;
             if v["$type"] != "message" {

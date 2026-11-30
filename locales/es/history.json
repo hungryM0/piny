@@ -8,7 +8,6 @@
   "history.daySummary": "Resumen del día",
   "history.distributionByApp": "Apps",
   "history.distributionByCategory": "Categorías",
-  "history.distributionByWeb": "Web",
   "history.emptyDay": "No hay registros de este día",
   "history.emptyTimelineWindow": "No hay registros en este intervalo",
   "history.horizontalTimeline.ariaLabel": "Cronología diaria horizontal",
@@ -26,7 +25,6 @@
   "history.summaryDuration": "Duración",
   "history.showTimelineByApp": "Mostrar por app",
   "history.showTimelineByCategory": "Mostrar por categoría",
-  "history.showTimelineByWeb": "Mostrar por sitio web",
   "history.showTotalHourlyActivity": "Mostrar actividad total",
   "history.timeline": "Cronología",
   "history.timelineAppLanes": "Filas de apps",
@@ -37,15 +35,11 @@
   "history.timelineIncreaseHours": "Aumentar una hora",
   "history.timelineInteractionHint": "Usa la rueda para ajustar la escala en 0,2 horas; arrastra o desplázate horizontalmente para recorrer la cronología",
   "history.timelineModeSwitch": {"$type":"message","body":{"$op":"concat","parts":["Se muestra ",{"$op":"arg","name":"current"},"; cambiar a ",{"$op":"arg","name":"next"},""]}},
-  "history.timelineTabApp": "Apps",
-  "history.timelineTabWeb": "Web",
-  "history.timelineWebLanes": "Filas de sitios web",
   "history.timelineWindowHours": "Ventana de tiempo en horas",
   "history.timelineWindowLabel": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"start"}," - ",{"$op":"arg","name":"end"},""]}},
   "history.timelineZoom": "Escala de la cronología",
   "history.title": "Historial",
   "history.titleDetails": "Detalles de títulos",
   "history.titleRowCount": {"$type":"message","body":{"$op":"concat","parts":["Títulos ",{"$op":"arg","name":"count"},""]}},
-  "history.untilNow": "hasta ahora",
-  "history.webTimelineUntitledPage": "Página sin título"
+  "history.untilNow": "hasta ahora"
 }

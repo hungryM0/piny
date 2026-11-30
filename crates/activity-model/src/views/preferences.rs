@@ -45,7 +45,6 @@ impl Theme {
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AppPreferences {
-    pub web: crate::settings::WebActivityBridgeSettings,
     pub remote: crate::settings::RemoteStatusBridgeSettings,
     pub desktop: crate::settings::DesktopBehaviorSettings,
     #[serde(rename = "gap")]
@@ -77,8 +76,6 @@ impl AppPreferences {
     }
     pub fn valid(&self) -> bool {
         (Self::MIN_SCALE..=Self::MAX_SCALE).contains(&self.window_scale)
-            && self.web.port >= crate::settings::WEB_ACTIVITY_PORT_MIN
-            && (!self.web.enabled || !self.web.token.trim().is_empty())
             && (!self.remote.enabled
                 || (!self.remote.token.trim().is_empty() && self.remote_endpoint_valid()))
             && (60..=300).contains(&self.timeline_merge_gap_secs)
@@ -99,7 +96,6 @@ mod tests {
     #[test]
     fn app_preferences_preserve_the_desktop_wire_keys_and_second_values() {
         let mut payload = json!({
-            "web":{"enabled":false,"port":12345,"token":""},
             "remote":{"enabled":false,"url":"","token":"","machine_id":""},
             "desktop":{"show_tray_icon":true,"close_behavior":"tray",
                 "launch_at_login":false,"start_minimized":true},

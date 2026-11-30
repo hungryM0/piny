@@ -92,8 +92,6 @@ pub async fn run<H: TrackingHost>(
             pending_continuity = None;
             sustained_participation_state = SustainedParticipationRuntimeState::default();
             last_tracking_status = None;
-            title_state.clear_browser_title();
-            title_state.clear_anonymous_web();
             drop(transition_guard);
             sleep(Duration::from_secs(1)).await;
             continue;
@@ -105,8 +103,6 @@ pub async fn run<H: TrackingHost>(
             // A stop/resume may finish between polls; previous media grace and
             // continuity are not evidence for the new lifecycle.
             last_window = None;
-            title_state.clear_browser_title();
-            title_state.clear_anonymous_web();
             pending_continuity = None;
             sustained_participation_state = SustainedParticipationRuntimeState::default();
             last_tracking_status = None;
@@ -149,16 +145,10 @@ pub async fn run<H: TrackingHost>(
         sustained_participation_state = next_sustained_participation_state;
         progress.enter(watchdog::TrackingStage::Transition);
 
-        let anonymous_cutoff = poll_outcome
-            .is_successful_sample()
-            .then(|| title_state.take_invalid_anonymous_web_cutoff(&window_info, now_ms))
-            .flatten()
-            .or_else(|| {
-                (tracking_state.app_tracking_enabled
-                    && snapshot_state.snapshot().is_some_and(|s| s.anonymous))
-                .then_some(now_ms)
-            })
-            .filter(|_| poll_outcome.is_successful_sample());
+        let anonymous_cutoff = (poll_outcome.is_successful_sample()
+            && tracking_state.app_tracking_enabled
+            && snapshot_state.snapshot().is_some_and(|s| s.anonymous))
+        .then_some(now_ms);
         if let Some(cutoff) = anonymous_cutoff {
             data.seal_anonymous_activity(tracking_state.resolve_anonymous_cutoff(
                 last_window.as_ref(),
@@ -232,7 +222,6 @@ pub async fn run<H: TrackingHost>(
                 &health_state,
                 &mut timestamp_persist_state,
                 now_ms,
-                tracking_state.anonymous_web,
             )
             .await
             {

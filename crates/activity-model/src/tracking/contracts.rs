@@ -7,7 +7,6 @@ pub const TRACKING_REASON_CONTINUITY_WINDOW_SEALED: &str = "continuity-window-se
 pub const TRACKING_REASON_PASSIVE_PARTICIPATION_SEALED: &str = "passive-participation-sealed";
 pub const TRACKING_REASON_STATUS_CHANGED: &str = "tracking-status-changed";
 pub const TRACKING_REASON_APP_EXCLUDED_SEALED: &str = "app-excluded-sealed";
-pub const TRACKING_REASON_WEB_DOMAIN_EXCLUDED_SEALED: &str = "web-domain-excluded-sealed";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

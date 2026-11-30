@@ -9,8 +9,6 @@ use crate::data::{
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
 use std::collections::BTreeMap;
-#[path = "history/web.rs"]
-mod web;
 
 pub use patina_activity_model::views::history::{HistoryDay, HistoryRecord};
 
@@ -21,7 +19,6 @@ pub(super) async fn load(
     titles: bool,
     last_sample: Option<i64>,
     locale: crate::Locale,
-    web: bool,
 ) -> Result<HistoryDay, String> {
     let now = unix_timestamp_millis_i64();
     let (start, end) = local_day_range_at(day)?;
@@ -46,43 +43,7 @@ pub(super) async fn load(
         .unwrap_or(if app.is_some() { 60 } else { 300 })
         .clamp(0, 600);
     let merge_gap = merge_gap_ms(&mut tx).await?;
-    if web {
-        let mut snapshot = crate::data::repositories::web_links::recent_snapshot_in_tx(
-            &mut tx, start, cutoff, now,
-        )
-        .await?;
-        for segment in snapshot.segments.iter_mut().flatten() {
-            segment.end_time = segment.end_time.min(cutoff);
-        }
-        for record in snapshot.anonymous_activity.iter_mut().flatten() {
-            record.end_time = Some(record.end_time.unwrap_or(record.observed_until).min(cutoff));
-        }
-        tx.commit().await.map_err(|e| e.to_string())?;
-        let mut day = HistoryDay {
-            start,
-            end,
-            apps: Vec::new(),
-            records: Vec::new(),
-            minimum_seconds,
-            timeline_merge_gap_ms: merge_gap,
-            colors: BTreeMap::new(),
-            custom_colors: BTreeMap::new(),
-            favicons: BTreeMap::new(),
-            hours: [0; 24],
-            category_hours: BTreeMap::new(),
-            categories: Vec::new(),
-        };
-        web::populate(
-            &mut day,
-            snapshot,
-            &mapping,
-            app.as_deref(),
-            titles,
-            merge_gap,
-            locale,
-        )?;
-        return Ok(day);
-    }
+
     let aggregate = load_range_in_tx(&mut tx, start, cutoff, &[], live).await?;
     let rows = load_history_range_in_tx(&mut tx, start, cutoff, live, titles)
         .await
@@ -170,13 +131,13 @@ pub(super) async fn load(
                         let a = t.start_time.max(lo);
                         let b = t.end_time.unwrap_or(hi).min(hi);
                         if b > a && !t.title.trim().is_empty() {
-                            detail.push((a, b, t.title.clone(), None));
+                            detail.push((a, b, t.title.clone()));
                         }
                     }
                 }
             }
             if detail.is_empty() && !r.window_title.trim().is_empty() {
-                detail.push((lo, hi, r.window_title.clone(), None));
+                detail.push((lo, hi, r.window_title.clone()));
             }
         }
         let continuity = r.continuity_group_start_time.unwrap_or(r.start_time);
@@ -217,7 +178,6 @@ pub(super) async fn load(
         timeline_merge_gap_ms: merge_gap,
         colors,
         custom_colors,
-        favicons: BTreeMap::new(),
         hours,
         category_hours,
         categories: categories.into_iter().collect(),

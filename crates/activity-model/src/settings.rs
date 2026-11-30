@@ -2,14 +2,10 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_LAUNCH_AT_LOGIN: bool = true;
 pub const DEFAULT_START_MINIMIZED: bool = true;
-pub const DEFAULT_WEB_ACTIVITY_ENABLED: bool = false;
-pub const DEFAULT_WEB_ACTIVITY_PORT: u16 = 12_345;
-pub const DEFAULT_WEB_ACTIVITY_TOKEN: &str = "";
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_ENABLED: bool = false;
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_URL: &str = "";
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_TOKEN: &str = "";
 pub const DEFAULT_REMOTE_STATUS_BRIDGE_MACHINE_ID: &str = "";
-pub const WEB_ACTIVITY_PORT_MIN: u16 = 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -66,43 +62,11 @@ impl StartupSource {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct WebActivityBridgeSettings {
-    pub enabled: bool,
-    pub port: u16,
-    pub token: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WebActivitySettings {
-    pub enabled: bool,
-    pub token: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteStatusBridgeSettings {
     pub enabled: bool,
     pub url: String,
     pub token: String,
     pub machine_id: String,
-}
-
-impl Default for WebActivityBridgeSettings {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_WEB_ACTIVITY_ENABLED,
-            port: DEFAULT_WEB_ACTIVITY_PORT,
-            token: DEFAULT_WEB_ACTIVITY_TOKEN.to_string(),
-        }
-    }
-}
-
-impl Default for WebActivitySettings {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_WEB_ACTIVITY_ENABLED,
-            token: DEFAULT_WEB_ACTIVITY_TOKEN.to_string(),
-        }
-    }
 }
 
 impl Default for RemoteStatusBridgeSettings {
@@ -113,46 +77,6 @@ impl Default for RemoteStatusBridgeSettings {
             token: DEFAULT_REMOTE_STATUS_BRIDGE_TOKEN.to_string(),
             machine_id: DEFAULT_REMOTE_STATUS_BRIDGE_MACHINE_ID.to_string(),
         }
-    }
-}
-
-impl WebActivityBridgeSettings {
-    pub fn from_storage_values(
-        port: Option<&str>,
-        web_activity_enabled: Option<&str>,
-        web_activity_token: Option<&str>,
-    ) -> Self {
-        let token = web_activity_token
-            .unwrap_or(DEFAULT_WEB_ACTIVITY_TOKEN)
-            .trim()
-            .to_string();
-        let enabled = web_activity_enabled
-            .map(|raw| parse_boolean_setting(raw, DEFAULT_WEB_ACTIVITY_ENABLED))
-            .unwrap_or(DEFAULT_WEB_ACTIVITY_ENABLED)
-            && !token.is_empty();
-
-        Self {
-            enabled,
-            port: port
-                .and_then(parse_web_activity_port)
-                .unwrap_or(DEFAULT_WEB_ACTIVITY_PORT),
-            token,
-        }
-    }
-}
-
-impl WebActivitySettings {
-    pub fn from_storage_values(enabled: Option<&str>, token: Option<&str>) -> Self {
-        let token = token
-            .unwrap_or(DEFAULT_WEB_ACTIVITY_TOKEN)
-            .trim()
-            .to_string();
-        let enabled = enabled
-            .map(|raw| parse_boolean_setting(raw, DEFAULT_WEB_ACTIVITY_ENABLED))
-            .unwrap_or(DEFAULT_WEB_ACTIVITY_ENABLED)
-            && !token.is_empty();
-
-        Self { enabled, token }
     }
 }
 
@@ -273,20 +197,12 @@ pub fn parse_boolean_setting(raw: &str, fallback: bool) -> bool {
     }
 }
 
-pub fn parse_web_activity_port(raw: &str) -> Option<u16> {
-    let port = raw.trim().parse::<u16>().ok()?;
-    (WEB_ACTIVITY_PORT_MIN..=u16::MAX)
-        .contains(&port)
-        .then_some(port)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_boolean_setting, parse_close_behavior, parse_web_activity_port, CloseBehavior,
-        DesktopBehaviorSettings, RemoteStatusBridgeSettings, StartupSource, StartupUiStrategy,
-        WebActivityBridgeSettings, WebActivitySettings, DEFAULT_LAUNCH_AT_LOGIN,
-        DEFAULT_START_MINIMIZED, DEFAULT_WEB_ACTIVITY_PORT,
+        parse_boolean_setting, parse_close_behavior, CloseBehavior, DesktopBehaviorSettings,
+        RemoteStatusBridgeSettings, StartupSource, StartupUiStrategy, DEFAULT_LAUNCH_AT_LOGIN,
+        DEFAULT_START_MINIMIZED,
     };
 
     #[test]
@@ -303,58 +219,6 @@ mod tests {
         assert!(!parse_boolean_setting("off", true));
         assert!(parse_boolean_setting("invalid", true));
         assert!(!parse_boolean_setting("invalid", false));
-    }
-
-    #[test]
-    fn web_activity_bridge_settings_parse_defaults_and_invalid_port() {
-        assert_eq!(
-            WebActivityBridgeSettings::from_storage_values(None, None, None),
-            WebActivityBridgeSettings::default()
-        );
-        assert_eq!(
-            WebActivityBridgeSettings::from_storage_values(Some("80"), None, None),
-            WebActivityBridgeSettings {
-                enabled: false,
-                port: DEFAULT_WEB_ACTIVITY_PORT,
-                token: String::new(),
-            }
-        );
-        assert_eq!(
-            WebActivityBridgeSettings::from_storage_values(Some("18080"), Some("1"), Some("   "),),
-            WebActivityBridgeSettings {
-                enabled: false,
-                port: 18_080,
-                token: String::new(),
-            }
-        );
-        assert_eq!(
-            WebActivityBridgeSettings::from_storage_values(Some("18080"), Some("1"), Some("web")),
-            WebActivityBridgeSettings {
-                enabled: true,
-                port: 18_080,
-                token: "web".to_string(),
-            }
-        );
-        assert_eq!(parse_web_activity_port("65535"), Some(65_535));
-        assert_eq!(parse_web_activity_port("1023"), None);
-    }
-
-    #[test]
-    fn web_activity_settings_require_a_token_to_enable() {
-        assert_eq!(
-            WebActivitySettings::from_storage_values(Some("1"), Some("   ")),
-            WebActivitySettings {
-                enabled: false,
-                token: String::new(),
-            }
-        );
-        assert_eq!(
-            WebActivitySettings::from_storage_values(Some("1"), Some("secret")),
-            WebActivitySettings {
-                enabled: true,
-                token: "secret".to_string(),
-            }
-        );
     }
 
     #[test]

@@ -9,17 +9,13 @@ const RECORD_LIST_MAX_HEIGHT: f32 = RECORD_CARD_HEIGHT * 7. + RECORD_CARD_GAP * 
 const DETAIL_RECORD_LIST_HEIGHT: f32 = RECORD_CARD_HEIGHT * 5. + RECORD_CARD_GAP * 4.;
 
 pub(super) struct RecordsState {
-    pub(super) web: bool,
     expanded: Option<usize>,
-    modes: [FocusHandle; 2],
     scroll: UniformListScrollHandle,
 }
 impl RecordsState {
-    pub(super) fn new(cx: &mut Context<History>) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            web: false,
             expanded: None,
-            modes: std::array::from_fn(|_| cx.focus_handle()),
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -36,7 +32,7 @@ pub(super) struct RecordGroup {
     duration: i64,
     count: usize,
     current: bool,
-    titles: Vec<(i64, i64, String, Option<String>, i64)>,
+    titles: Vec<(i64, i64, String, i64)>,
 }
 
 fn groups(day: &HistoryDay, minimum: i64) -> Vec<RecordGroup> {
@@ -73,10 +69,10 @@ pub(super) fn groups_in_range(
         group.current |= record.current && record.end <= range.1;
         group
             .titles
-            .extend(record.titles.iter().filter_map(|(a, b, title, url)| {
+            .extend(record.titles.iter().filter_map(|(a, b, title)| {
                 let a = (*a).max(start);
                 let b = (*b).min(end);
-                (b > a).then(|| (a, b, title.clone(), url.clone(), b - a))
+                (b > a).then(|| (a, b, title.clone(), b - a))
             }));
     }
     let mut groups: Vec<_> = groups
@@ -85,13 +81,12 @@ pub(super) fn groups_in_range(
         .collect();
     for group in &mut groups {
         group.titles.sort_by_key(|t| (t.0, t.1));
-        let mut merged: Vec<(i64, i64, String, Option<String>, i64)> = Vec::new();
+        let mut merged: Vec<(i64, i64, String, i64)> = Vec::new();
         for title in group.titles.drain(..) {
             if let Some(previous) = merged.last_mut()
                 && previous.2 == title.2
-                && previous.3 == title.3
             {
-                previous.4 += title.4;
+                previous.3 += title.3;
                 previous.1 = previous.1.max(title.1);
             } else {
                 merged.push(title);
@@ -104,7 +99,7 @@ pub(super) fn groups_in_range(
 }
 
 fn title_rows(
-    titles: &[(i64, i64, String, Option<String>, i64)],
+    titles: &[(i64, i64, String, i64)],
     colors: Palette,
     locale: Locale,
     win: &Window,
@@ -128,14 +123,12 @@ fn title_rows(
         .flex()
         .flex_col()
         .gap(px(8.));
-    for (index, (start, end, title, url, active)) in titles.iter().enumerate() {
+    for (index, (start, end, title, active)) in titles.iter().enumerate() {
         let time = format!("{} – {}", stamp(*start, "%H:%M"), stamp(*end, "%H:%M"));
         let duration = duration(*active);
         let time_column_width = measure(&duration).max(measure(&time));
         let truncated = measure(title) > width - 34. - 24. - 12. - time_column_width;
-        let full_title = url
-            .as_ref()
-            .map_or_else(|| title.clone(), |url| format!("{title}\n{url}"));
+        let full_title = title.clone();
         list = list.child(
             quietpro::continuous_frame(px(12.), colors.border, colors.panel)
                 .id(("timeline-title", index))
@@ -146,28 +139,17 @@ fn title_rows(
                 .gap(px(12.))
                 .px(px(12.))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            label(title.clone())
-                                .id(("title-text", index))
-                                .truncate()
-                                .text_size(px(12.))
-                                .when(truncated || url.is_some(), |label| {
-                                    label.tooltip(move |_, cx| {
-                                        cx.new(|_| TitleTip(full_title.clone(), colors)).into()
-                                    })
-                                }),
-                        )
-                        .children(url.as_ref().map(|url| {
-                            label(url.clone())
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(colors.secondary)
-                        })),
+                    div().flex_1().min_w_0().flex().flex_col().child(
+                        label(title.clone())
+                            .id(("title-text", index))
+                            .truncate()
+                            .text_size(px(12.))
+                            .when(truncated, |label| {
+                                label.tooltip(move |_, cx| {
+                                    cx.new(|_| TitleTip(full_title.clone(), colors)).into()
+                                })
+                            }),
+                    ),
                 )
                 .child(
                     div()
@@ -215,11 +197,7 @@ impl History {
     ) -> Div {
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
-        let data = if self.records_view.web {
-            self.web_data.as_ref()
-        } else {
-            self.data.as_ref()
-        };
+        let data = self.data.as_ref();
         let minimum = self.minimum.or_else(|| data.map(|day| day.minimum_seconds));
         let groups = data
             .map(|day| groups(day, minimum.unwrap_or(day.minimum_seconds) * 1000))
@@ -237,7 +215,7 @@ impl History {
             .flex()
             .flex_col()
             .gap(px(RECORD_CARD_GAP));
-        let failed = self.error || (self.records_view.web && self.web_error);
+        let failed = self.error;
         if groups.is_empty() && (failed || data.is_some()) {
             let key = if failed {
                 "destinationDetail.dayError"
@@ -260,40 +238,10 @@ impl History {
             rows = rows.h(px(height)).child(self.visible_records(
                 "history-group-rows",
                 groups,
-                self.records_view.web,
                 colors,
                 cx,
             ));
         }
-        let view = cx.weak_entity();
-        let tabs = quietpro::segmented_with_medium_labels(
-            ("timeline-record-mode", tr("data.destinationMode")),
-            std::array::from_fn::<_, 2, _>(|i| {
-                (
-                    i == 1,
-                    tr(if i == 0 {
-                        "history.timelineTabApp"
-                    } else {
-                        "history.timelineTabWeb"
-                    }),
-                    None,
-                    self.records_view.modes[i].clone(),
-                )
-            })
-            .into_iter()
-            .take(if self.web_enabled { 2 } else { 1 }),
-            self.records_view.web,
-            true,
-            colors,
-            quietpro::ControlSize::Medium,
-            move |web, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.records_view.web = web;
-                    this.records_view.close_details();
-                    cx.notify();
-                });
-            },
-        );
         let date = self.date_controls(&self.overlay_date_trigger, colors, win, cx);
         let min = minimum.unwrap_or(300);
         let filter = div()
@@ -344,7 +292,6 @@ impl History {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(tabs)
                     .children(data.map(|_| {
                         label(format_text(
                             locale,
@@ -383,7 +330,7 @@ impl History {
                 .when(self.calendar.is_some(), |s| {
                     s.child(self.calendar_popup(colors, win, cx))
                 })
-                .when(self.error || self.web_error, |panel| {
+                .when(self.error, |panel| {
                     panel.child(
                         quietpro::text_button("records-retry", tr("common.retry"), colors, true)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
@@ -445,7 +392,7 @@ impl History {
             };
             list = list.child(label(message).text_color(colors.secondary));
         } else {
-            list = list.child(self.visible_records("detail-group-rows", groups, false, colors, cx));
+            list = list.child(self.visible_records("detail-group-rows", groups, colors, cx));
         }
         list
     }
@@ -454,7 +401,6 @@ impl History {
         &self,
         id: &'static str,
         groups: Vec<RecordGroup>,
-        web: bool,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -463,7 +409,7 @@ impl History {
             id,
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
-                let day = if web { &this.web_data } else { &this.data };
+                let day = &this.data;
                 let Some(day) = day else { return Vec::new() };
                 range
                     .map(|index| {
@@ -516,16 +462,9 @@ impl History {
             Some(icon) => img(icon.image.clone())
                 .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
                 .into_any_element(),
-            None => quietpro::glyph(
-                if self.web || self.records_view.web {
-                    Icon::Globe
-                } else {
-                    Icon::AppWindow
-                },
-                colors.secondary,
-            )
-            .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
-            .into_any_element(),
+            None => quietpro::glyph(Icon::AppWindow, colors.secondary)
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
+                .into_any_element(),
         };
         let mut identity = div()
             .flex_initial()
@@ -725,10 +664,10 @@ mod tests {
             start,
             end,
             group_duration: 180_000,
-            titles: vec![(start, end, "Draft".into(), None)],
+            titles: vec![(start, end, "Draft".into())],
             current: false,
         };
-        let mut day = HistoryDay {
+        let day = HistoryDay {
             start: 0,
             end: 86_400_000,
             apps: Vec::new(),
@@ -736,7 +675,6 @@ mod tests {
             timeline_merge_gap_ms: 180_000,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
-            favicons: BTreeMap::new(),
             hours: [0; 24],
             category_hours: BTreeMap::new(),
             categories: Vec::new(),
@@ -769,21 +707,13 @@ mod tests {
         );
         assert_eq!(
             clipped[0].titles,
-            vec![(60_000, 210_000, "Draft".into(), None, 90_000)]
+            vec![(60_000, 210_000, "Draft".into(), 90_000)]
         );
         assert!(groups_in_range(&day, 100_000, (60_000, 210_000)).is_empty());
-        day.records[0].titles[0].3 = Some("https://example.test/a".into());
-        day.records[2].titles[0].3 = Some("https://example.test/b".into());
-        assert_eq!(
-            groups(&day, 0)[0].titles.len(),
-            2,
-            "same title with different URLs stays distinct"
-        );
-        day.records[2].titles[0].3 = Some("https://example.test/a".into());
         let merged = groups(&day, 0);
         assert_eq!(merged[0].titles.len(), 1);
         assert_eq!(
-            merged[0].titles[0].4, 180_000,
+            merged[0].titles[0].3, 180_000,
             "merged title excludes the idle gap"
         );
     }

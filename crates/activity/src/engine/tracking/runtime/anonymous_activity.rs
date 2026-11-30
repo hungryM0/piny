@@ -8,10 +8,9 @@ pub(super) async fn record_sample<H: TrackingHost>(
     health: &RuntimeHealthState,
     timestamps: &mut TrackerTimestampPersistState,
     now_ms: i64,
-    is_web: bool,
 ) -> Result<(), String> {
     let changed = data
-        .observe_anonymous_activity(now_ms, is_web)
+        .observe_anonymous_activity(now_ms)
         .await
         .map_err(|error| error.to_string())?;
     record_committed_sample(data, health, now_ms, true, timestamps).await;

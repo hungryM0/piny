@@ -54,8 +54,7 @@ pub(super) async fn prepare_snapshot_restore(
     let sealed = async {
         crate::data::repositories::sessions::seal_interrupted_session(candidate_pool, cutoff)
             .await?;
-        crate::data::repositories::web_activity::seal_interrupted_segments(candidate_pool, cutoff)
-            .await?;
+        crate::data::backup::legacy_web::seal_interrupted_segments(candidate_pool, cutoff).await?;
         crate::data::repositories::anonymous_activity::seal_interrupted(candidate_pool, cutoff)
             .await?;
         Ok::<(), sqlx::Error>(())

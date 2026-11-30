@@ -6,7 +6,6 @@ pub enum SeriesKind {
     #[default]
     App,
     Category,
-    Web,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Series {
@@ -15,7 +14,6 @@ pub struct Series {
     pub daily: BTreeMap<usize, i64>,
     pub color: u32,
     pub custom_color: Option<u32>,
-    pub favicon: Option<String>,
 }
 impl Series {
     pub fn source_color(&self, icon: Option<u32>) -> u32 {

@@ -1,14 +1,5 @@
 use super::*;
 
-pub(super) async fn enable_web_history(db: &mut SqliteConnection) -> Result<(), Error> {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))?
-        .local_addr()?
-        .port();
-    sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES ('web_activity_enabled','1'),('web_activity_token','history-fixture'),('web_activity_port',?)")
-        .bind(port.to_string()).execute(db).await?;
-    Ok(())
-}
-
 pub(super) fn open_icon_details(hwnd: HWND, name: &str) -> Result<(), Error> {
     let icon = wait("detail icon", || {
         button(hwnd, &format!("View details for {name}"))
@@ -50,19 +41,8 @@ fn records_panel(hwnd: HWND) -> Option<IUIAutomationElement> {
     })
 }
 
-fn record_mode(hwnd: HWND, name: &str) -> Result<(), Error> {
-    let tab = wait("record mode tab", || {
-        controls(hwnd).ok()?.into_iter().rev().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_RadioButtonControlTypeId)
-                && el.CurrentName().is_ok_and(|n| n == name)
-        })
-    })?;
-    activate_control(hwnd, &tab, false)
-}
-
 pub(super) fn check_records(hwnd: HWND) -> Result<(), Error> {
-    let panel = wait("card timeline dialog", || records_panel(hwnd))?;
-    let before = unsafe { panel.CurrentBoundingRectangle()? };
+    wait("card timeline dialog", || records_panel(hwnd))?;
     wait("effective Studio group", || named(hwnd, "Studio ･ 45m"))?;
     press(hwnd, "Title details ･ Studio")?;
     wait("title popover", || {
@@ -83,187 +63,11 @@ pub(super) fn check_records(hwnd: HWND) -> Result<(), Error> {
         (records_panel(hwnd).is_some() && !names(hwnd).iter().any(|s| s == "Design fixture"))
             .then_some(())
     })?;
-    record_mode(hwnd, "Web")?;
-    wait("empty web list", || {
-        named(
-            hwnd,
-            &patina_activity::text(patina_activity::Locale::EnUs, "history.emptyDay"),
-        )
-    })?;
-    let after = unsafe {
-        records_panel(hwnd)
-            .ok_or("records dialog disappeared")?
-            .CurrentBoundingRectangle()?
-    };
-    assert_eq!(before.right - before.left, after.right - after.left);
-    assert!(after.bottom - after.top < before.bottom - before.top);
-    record_mode(hwnd, "Apps")?;
-    wait("app records restored", || named(hwnd, "Studio ･ 45m"))?;
     click(hwnd, "Previous day")?;
     wait("dialog date changed", || named(hwnd, "Studio ･ 30m"))?;
     assert!(records_panel(hwnd).is_some());
     click(hwnd, "Next day")?;
     wait("dialog date restored", || named(hwnd, "Studio ･ 45m"))?;
-    Ok(())
-}
-
-pub(super) fn seed_website_history(db: &Path) -> Result<(), Error> {
-    let start = Local::now()
-        .date_naive()
-        .and_hms_opt(0, 0, 37)
-        .unwrap()
-        .and_local_timezone(Local)
-        .earliest()
-        .unwrap()
-        .timestamp_millis();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(async {
-        let mut c = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(db)).await?;
-        enable_web_history(&mut c).await?;
-        for offset in [0, 420_000] {
-            let from = start + offset;
-            let to = from + 300_000;
-            sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,title,start_time,end_time,duration,created_at,updated_at) VALUES('fixture','chromium','chrome.exe','docs.example.com','docs.example.com','Web fixture',?,?,300000,?,?)")
-                .bind(from).bind(to).bind(from).bind(to).execute(&mut c).await?;
-        }
-        sqlx::query("INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES('docs.example.com','data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGNQSDjwH4QZYAwASvQI/dnllI8AAAAASUVORK5CYII=',?)")
-            .bind(start).execute(&mut c).await?;
-        Ok::<_, Error>(())
-    })
-}
-
-#[test]
-#[ignore = "isolated Win32 desktop"]
-fn website_history_navigation() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
-        return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
-    let profile = root.path().join(patina::PROFILE_DIRECTORY);
-    fs::create_dir(&profile)?;
-    let db = profile.join("patina.db");
-    seed(&db)?;
-    seed_website_history(&db)?;
-    let mut child = TestChild(
-        Command::new(env!("CARGO_BIN_EXE_patina"))
-            .env("PATINA_PROFILE_PARENT", root.path())
-            .arg("--today")
-            .spawn()?,
-    );
-    let pid = child.0.id();
-    let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    let tray = wait("tray", || window(pid, w!("Patina Tray")))?;
-    click(hwnd, "History")?;
-    assert!(
-        !controls(hwnd)?
-            .iter()
-            .any(|el| unsafe { el.CurrentControlType().ok() == Some(UIA_ComboBoxControlTypeId) })
-    );
-    select_segment(hwnd, "Web")?;
-    wait("website distribution", || named(hwnd, "example.com"))?;
-    wait("application summary is unchanged", || named(hwnd, "1h 10m"))?;
-    wait("website icon loaded", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_ImageControlTypeId)
-                && el.CurrentName().is_ok_and(|n| n == "example.com")
-        })
-    })?;
-    click(hwnd, "Currently showing Apps; switch to Categories")?;
-    click(hwnd, "Currently showing Categories; switch to Web")?;
-    wait("web timeline selected", || {
-        button(hwnd, "Currently showing Web; switch to Apps")
-    })?;
-    assert!(button(hwnd, "View details for Studio").is_none());
-    click(hwnd, "Open timeline zoom")?;
-    wait("website lanes", || named(hwnd, "Web lanes"))?;
-    pan_to_start(hwnd, "zoom-overview")?;
-    wait("website lane duration", || named(hwnd, "example.com ･ 10m"))?;
-    key(hwnd, 27)?;
-    press(hwnd, "Open timeline")?;
-    wait("timeline cards", || records_panel(hwnd))?;
-    record_mode(hwnd, "Web")?;
-    wait("website record card", || named(hwnd, "example.com ･ 10m"))?;
-    press(hwnd, "Title details ･ example.com")?;
-    wait("website record title", || named(hwnd, "Web fixture"))?;
-    key(hwnd, 27)?;
-    wait("website title closes", || {
-        named(hwnd, "Web fixture").is_none().then_some(())
-    })?;
-    key(hwnd, 27)?;
-    wait("website records closes", || {
-        records_panel(hwnd).is_none().then_some(())
-    })?;
-    open_icon_details(hwnd, "example.com")?;
-    let slider = wait("detail slider", || named(hwnd, "Time window in hours"))?;
-    unsafe { slider.SetFocus()? };
-    key(hwnd, 36)?;
-    wait("one hour detail viewport", || named(hwnd, "1.0 h"))?;
-    pan_to_start(hwnd, "detail-timeline-track")?;
-    wait("detail at midnight", || named(hwnd, "00:00 – 01:00"))?;
-    let track = wait("detail track", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentAutomationId()
-                .is_ok_and(|id| id == "detail-timeline-track")
-        })
-    })?;
-    hover_track(hwnd, &track, 0.1)?;
-    wait(
-        "hovering the gap shows the merged span and actual active time",
-        || {
-            controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-                el.CurrentControlType().ok() == Some(UIA_ToolTipControlTypeId)
-                    && el
-                        .CurrentName()
-                        .is_ok_and(|name| name == "example.com ･ 00:00:37–00:12:37 ･ 10m")
-            })
-        },
-    )
-    .map_err(|e| format!("{e}; {:?}", names(hwnd)))?;
-    wait("record card shows hours and minutes", || {
-        named(hwnd, "00:00 – 00:12")
-    })?;
-    press(hwnd, "Title details ･ example.com")?;
-    wait("website detail title", || named(hwnd, "Web fixture"))?;
-    let elements = controls(hwnd)?;
-    let label_bounds = |label: &str| {
-        elements
-            .iter()
-            .filter(|element| unsafe { element.CurrentName().is_ok_and(|name| name == label) })
-            .filter_map(|element| unsafe { element.CurrentBoundingRectangle().ok() })
-            .collect::<Vec<_>>()
-    };
-    let durations = label_bounds("10m");
-    assert!(
-        label_bounds("00:00 – 00:12").iter().any(|time| {
-            durations.iter().any(|duration| {
-                (duration.bottom - time.top).abs() <= 1 && (duration.right - time.right).abs() <= 1
-            })
-        }),
-        "duration should sit above the minute range and align with its right edge"
-    );
-    key(hwnd, 27)?;
-    key(hwnd, 27)?;
-    click(hwnd, "Previous day")?;
-    wait("empty website day", || {
-        button(hwnd, "View details for example.com")
-            .is_none()
-            .then_some(())
-    })?;
-    click(hwnd, "Next day")?;
-    wait("website date restored", || {
-        button(hwnd, "View details for example.com")
-    })?;
-    select_segment(hwnd, "Apps")?;
-    wait("application distribution restored", || {
-        button(hwnd, "View details for Studio")
-    })?;
-    assert!(button(hwnd, "View details for example.com").is_none());
-    command(tray, 2)?;
-    assert!(wait("exit", || child.0.try_wait().ok().flatten())?.success());
     Ok(())
 }
 

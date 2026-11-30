@@ -10,4 +10,3 @@ pub mod recent;
 pub mod storage;
 pub mod today;
 pub mod tracking;
-pub mod website_rules;

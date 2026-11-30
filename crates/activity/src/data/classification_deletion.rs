@@ -1,13 +1,8 @@
 use crate::data::repositories::{
-    app_links::APP_LINK_PREFIX,
-    classification_settings::{APP_OVERRIDE_KEY_PREFIX, WEB_DOMAIN_OVERRIDE_KEY_PREFIX},
+    app_links::APP_LINK_PREFIX, classification_settings::APP_OVERRIDE_KEY_PREFIX,
     icon_cache::acquire_icon_cache_maintenance,
-    web_links,
 };
-use crate::domain::{
-    tracking::resolve_app_override_executable,
-    web_links::{group_key, registrable_domain, resolve_owner, SETTING_PREFIX},
-};
+use crate::domain::tracking::resolve_app_override_executable;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeSet;
 
@@ -43,69 +38,6 @@ async fn app_impact(tx: &mut Tx<'_>, key: &str) -> Result<Impact, String> {
     })
 }
 
-async fn web_impact(
-    tx: &mut Tx<'_>,
-    target: &Target,
-    key: &str,
-    group: bool,
-) -> Result<Impact, crate::ActivityError> {
-    if key.is_empty()
-        || key.starts_with('{')
-        || key.trim() != key
-        || key.to_ascii_lowercase() != key
-    {
-        return Err("invalid website identity".into());
-    }
-    let rules = web_links::load_in_tx(tx).await?;
-    if rules.values().any(|rule| rule.version != 2) {
-        return Err(crate::ActivityError::Conflict(
-            "reload website rules before deleting".into(),
-        ));
-    }
-    let owner = group_key(key);
-    let mut members = BTreeSet::new();
-    let mut links = BTreeSet::new();
-    if group {
-        if registrable_domain(key).as_deref() != Some(key) {
-            return Err("invalid website group".into());
-        }
-        let domains:Vec<String>=sqlx::query_scalar(
-            "SELECT normalized_domain FROM web_activity_segments UNION SELECT normalized_domain FROM web_favicon_cache
-             UNION SELECT substr(key,length('__web_domain_override::')+1) FROM settings WHERE key GLOB '__web_domain_override::*'"
-        ).fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
-        members.extend(
-            domains
-                .into_iter()
-                .filter(|d| !d.starts_with('{') && resolve_owner(d, &rules) == owner),
-        );
-    } else {
-        if resolve_owner(key, &rules) != key {
-            return Err(crate::ActivityError::Conflict(
-                "website now belongs to a group; refresh before deleting".into(),
-            ));
-        }
-        members.insert(key.to_owned());
-        if let Some(root) = registrable_domain(key)
-            .filter(|root| rules.get(root).is_some_and(|r| r.exceptions.contains(key)))
-        {
-            links.insert((key.to_owned(), root));
-        }
-    }
-    Ok(Impact {
-        target: target.clone(),
-        members,
-        links,
-    })
-}
-
-async fn impact(tx: &mut Tx<'_>, target: &Target) -> Result<Impact, crate::ActivityError> {
-    match target {
-        Target::App(key) => Ok(app_impact(tx, key).await?),
-        Target::Web(key) => web_impact(tx, target, key, false).await,
-        Target::Group(key) => web_impact(tx, target, key, true).await,
-    }
-}
-
 async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> {
     let keys = serde_json::json!(plan.members).to_string();
     for query in [
@@ -128,7 +60,8 @@ async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> 
             .execute(&mut **tx)
             .await?;
     }
-    if let Target::App(key) = &plan.target {
+    let Target::App(key) = &plan.target;
+    {
         for query in [
             "DELETE FROM recorded_app_catalog WHERE app_key=?",
             "DELETE FROM activity_hourly_effective WHERE app_key=?",
@@ -140,90 +73,31 @@ async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
-async fn delete_web(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), String> {
-    let keys = serde_json::json!(plan.members).to_string();
-    for query in [
-        "DELETE FROM web_activity_segments WHERE normalized_domain IN (SELECT value FROM json_each(?))",
-        "DELETE FROM web_favicon_cache WHERE normalized_domain IN (SELECT value FROM json_each(?))",
-     ] {
-        sqlx::query(query).bind(&keys).execute(&mut **tx).await.map_err(|e|e.to_string())?;
-    }
-    sqlx::query("DELETE FROM settings WHERE key IN (SELECT ? || value FROM json_each(?))")
-        .bind(WEB_DOMAIN_OVERRIDE_KEY_PREFIX)
-        .bind(&keys)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| e.to_string())?;
-    let root = match &plan.target {
-        Target::Group(key) => Some(key),
-        _ => plan.links.first().map(|(_, root)| root),
-    };
-    if let Some(root) = root {
-        if let Some(mut rule) = web_links::load_in_tx(tx).await?.remove(root) {
-            match &plan.target {
-                Target::Group(_) => {
-                    rule.display_name = None;
-                    rule.category = None;
-                    rule.color = None;
-                }
-                Target::Web(key) => {
-                    rule.exceptions.remove(key);
-                }
-                _ => unreachable!(),
-            }
-            let setting = format!("{SETTING_PREFIX}{root}");
-            if rule.exceptions.is_empty()
-                && rule.display_name.is_none()
-                && rule.category.is_none()
-                && rule.color.is_none()
-            {
-                sqlx::query("DELETE FROM settings WHERE key=?")
-                    .bind(setting)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            } else {
-                sqlx::query("UPDATE settings SET value=? WHERE key=?")
-                    .bind(serde_json::json!(rule).to_string())
-                    .bind(setting)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-    }
-    Ok(())
-}
-
 pub async fn run(
     pool: &SqlitePool,
     target: &Target,
     confirmed: Option<Impact>,
 ) -> Result<Impact, crate::ActivityError> {
-    let _guard = if confirmed.is_some() && matches!(target, Target::App(_)) {
+    let _guard = if confirmed.is_some() {
         Some(acquire_icon_cache_maintenance(pool).await)
     } else {
         None
     };
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let plan = impact(&mut tx, target).await?;
+    let Target::App(key) = target;
+    let plan = app_impact(&mut tx, key).await?;
     if let Some(expected) = confirmed {
         if expected != plan {
             return Err(crate::ActivityError::Conflict(
                 "deletion scope changed; preview again".into(),
             ));
         }
-        match target {
-            Target::App(_) => {
-                delete_apps(&mut tx, &plan)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                super::user_data_maintenance::refresh_import_batch_counts(&mut tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            }
-            _ => delete_web(&mut tx, &plan).await?,
-        }
+        delete_apps(&mut tx, &plan)
+            .await
+            .map_err(|e| e.to_string())?;
+        super::user_data_maintenance::refresh_import_batch_counts(&mut tx)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(plan)
@@ -310,53 +184,6 @@ mod tests {
                     .await
                     .unwrap(),
                 expected
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn group_deletion_erases_members_and_keeps_independent_sites() {
-        let pool = database().await;
-        pool.execute("INSERT INTO settings(key,value) VALUES ('__web_site::example.com','{\"version\":2,\"category\":\"office\",\"exceptions\":[\"example.com\"]}'),
-            ('__web_domain_override::example.com','{}'),('__web_domain_override::docs.example.com','{}');
-            INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES ('example.com','i',1),('docs.example.com','i',1),('cache.example.com','i',1);
-            INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
-            VALUES ('one','chrome','chrome.exe','example.com','example.com',0,10,10,1,1),('one','chrome','chrome.exe','docs.example.com','docs.example.com',10,20,10,1,1)").await.unwrap();
-        let group = Target::Group("example.com".into());
-        let plan = run(&pool, &group, None).await.unwrap();
-        assert_eq!(
-            plan.members.into_iter().collect::<Vec<_>>(),
-            ["cache.example.com", "docs.example.com"]
-        );
-        let plan = run(&pool, &group, None).await.unwrap();
-        run(&pool, &group, Some(plan)).await.unwrap();
-        let independent = Target::Web("example.com".into());
-        let plan = run(&pool, &independent, None).await.unwrap();
-        assert_eq!(plan.links.len(), 1);
-        assert_eq!(
-            sqlx::query_scalar::<_, String>("SELECT normalized_domain FROM web_activity_segments")
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            "example.com"
-        );
-        assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM web_favicon_cache")
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            1
-        );
-        run(&pool, &independent, Some(plan)).await.unwrap();
-        for table in ["web_activity_segments", "web_favicon_cache"] {
-            assert_eq!(
-                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                    "SELECT count(*) FROM {table}"
-                )))
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-                0
             );
         }
     }

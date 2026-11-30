@@ -124,7 +124,7 @@ pub fn plan(
 }
 
 impl CategoryPlan {
-    /// Rewrite only classification references, preserving appearance, privacy and site metadata.
+    /// Rewrite only classification references, preserving appearance and privacy.
     pub async fn rewrite_assignments(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -133,14 +133,14 @@ impl CategoryPlan {
         if self.replacements.is_empty() {
             return Ok(());
         }
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key GLOB '__app_override::*' OR key GLOB '__web_domain_override::*' OR key GLOB '__web_site::*'")
-            .fetch_all(&mut **tx).await.map_err(|e| e.to_string())?;
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT key,value FROM settings WHERE key GLOB '__app_override::*'")
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(|e| e.to_string())?;
         let mut values: BTreeMap<_, _> = rows.into_iter().map(|(k, v)| (k, Some(v))).collect();
         for change in mutations.iter() {
-            if change.key.starts_with("__app_override::")
-                || change.key.starts_with("__web_domain_override::")
-                || change.key.starts_with("__web_site::")
-            {
+            if change.key.starts_with("__app_override::") {
                 values.insert(change.key.clone(), change.value.clone());
             }
         }
@@ -157,13 +157,6 @@ impl CategoryPlan {
             raw.insert("category".into(), target.clone().into());
             mutations.retain(|m| m.key != key);
             let next = serde_json::Value::Object(raw);
-            let next = if key.starts_with("__web_site::") {
-                let previous: serde_json::Value =
-                    serde_json::from_str(&value).map_err(|e| e.to_string())?;
-                serde_json::json!({"previous": previous, "next": next})
-            } else {
-                next
-            };
             mutations.push(ClassificationSettingMutation {
                 key,
                 value: Some(next.to_string()),
@@ -255,28 +248,14 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::raw_sql(crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO web_activity_segments (browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,url,title,start_time,end_time,duration,created_at,updated_at) VALUES ('client','chrome','chrome.exe','example.org','example.org','https://example.org/kept','Kept title',1000,61000,60000,1000,61000)")
-            .execute(&pool).await.unwrap();
         for (key, value) in [
             (
                 "__app_override::studio.exe",
                 r##"{"category":"ai","color":"#112233","displayName":"Studio","captureTitle":false}"##,
             ),
             (
-                "__web_domain_override::example.com",
-                r#"{"category":"ai","enabled":false,"knownDomain":true}"#,
-            ),
-            (
                 "__app_override::taskmgr.exe",
                 r#"{"category":"office","displayName":"Task Manager"}"#,
-            ),
-            (
-                "__web_site::example.org",
-                r#"{"version":2,"category":"office","displayName":"Example","exceptions":["keep.example.org"]}"#,
             ),
             ("__category_color_override::office", "#234567"),
         ] {
@@ -300,11 +279,8 @@ mod tests {
         plan.rewrite_assignments(&mut tx, &mut mutations)
             .await
             .unwrap();
-        for key in [
-            "__app_override::studio.exe",
-            "__web_domain_override::example.com",
-            "__web_site::example.org",
-        ] {
+        {
+            let key = "__app_override::studio.exe";
             let value: serde_json::Value = serde_json::from_str(
                 mutations
                     .iter()
@@ -315,23 +291,9 @@ mod tests {
                     .unwrap(),
             )
             .unwrap();
-            let value = if key.starts_with("__web_site::") {
-                &value["next"]
-            } else {
-                &value
-            };
             assert_eq!(value["category"], "other");
-            if key.starts_with("__app") {
-                assert_eq!(value["color"], "#112233");
-                assert_eq!(value["captureTitle"], false);
-            }
-            if key.starts_with("__web_domain") {
-                assert_eq!(value["enabled"], false);
-                assert_eq!(value["knownDomain"], true);
-            }
-            if key.starts_with("__web_site") {
-                assert_eq!(value["exceptions"][0], "keep.example.org");
-            }
+            assert_eq!(value["color"], "#112233");
+            assert_eq!(value["captureTitle"], false);
         }
         apply_classification_setting_mutations_in_tx(&mut tx, &mutations)
             .await
@@ -342,22 +304,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(history, 1);
-        let web_history: Vec<(String, String, i64, i64, i64)> = sqlx::query_as(
-            "SELECT url,title,start_time,end_time,duration FROM web_activity_segments",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            web_history,
-            vec![(
-                "https://example.org/kept".into(),
-                "Kept title".into(),
-                1000,
-                61000,
-                60000
-            )]
-        );
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT key,value FROM settings")
             .fetch_all(&pool)
             .await
@@ -366,10 +312,6 @@ mod tests {
         assert!(updated.resolve_category_by_id("office").is_none());
         assert_eq!(updated.resolve_session_category("studio.exe").id, "other");
         assert_eq!(updated.resolve_session_category("taskmgr.exe").id, "other");
-        assert_eq!(updated.resolve_web_category("example.org").id, "other");
-        assert_eq!(updated.resolve_web_category("www.example.org").id, "other");
-        assert_eq!(updated.resolve_web_category("example.com").id, "other");
-        assert!(!updated.is_web_domain_enabled("example.com"));
     }
 
     #[test]

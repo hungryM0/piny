@@ -90,7 +90,6 @@ impl DataPage {
             match self.data_kind {
                 SeriesKind::App => "data.appHeatmap",
                 SeriesKind::Category => "data.categoryHeatmap",
-                SeriesKind::Web => "data.webHeatmap",
             },
         );
         let current_year = Local::now().year();
@@ -251,15 +250,7 @@ impl DataPage {
         win.focus(&self.detail_focus, cx);
         self.detail = Some(cx.new(|cx| {
             let icon = target.as_ref().and_then(|(key, _)| self.icon(key));
-            History::new_source(
-                self.client.clone(),
-                day,
-                target,
-                self.data_kind == SeriesKind::Web,
-                win,
-                cx,
-            )
-            .with_target_icon(
+            History::new(self.client.clone(), day, target, win, cx).with_target_icon(
                 icon.and_then(|icon| Some((icon.image.clone(), icon.raster()?.color))),
             )
         }));
@@ -306,11 +297,7 @@ impl DataPage {
                 s.name.clone(),
                 self.icon(&s.key)
                     .and_then(|icon| Some(icon.raster()?.pixels.clone())),
-                if self.data_kind == SeriesKind::Web {
-                    Icon::Globe
-                } else {
-                    Icon::AppWindow
-                },
+                Icon::AppWindow,
                 c,
             )
             .into_any_element()
@@ -329,7 +316,6 @@ impl DataPage {
         let s = &frame.trend.series[index];
         let locale = self.client.locale.get();
         let category = self.data_kind == SeriesKind::Category;
-        let web = self.data_kind == SeriesKind::Web;
         let all = frame.total;
         let key = s.key.clone();
         let target = (s.key.clone(), s.name.clone());
@@ -385,7 +371,6 @@ impl DataPage {
                     this.open_quick_edit(
                         quick_key.clone(),
                         quick_name.clone(),
-                        web,
                         e.position,
                         win,
                         cx,
@@ -453,18 +438,13 @@ impl DataPage {
             .and_then(|(_, end)| noon(end))
             .unwrap_or_else(|| Local::now().timestamp_millis());
         let category = self.data_kind == SeriesKind::Category;
-        let web = self.data_kind == SeriesKind::Web;
         let title = tr(if category {
             "data.categoryTrend"
-        } else if web {
-            "data.webTrend"
         } else {
             "data.appTrend"
         });
         let search_name = tr(if category {
             "data.categorySearchPlaceholder"
-        } else if web {
-            "data.webSearchPlaceholder"
         } else {
             "data.appSearchPlaceholder"
         });
@@ -556,12 +536,10 @@ impl DataPage {
                 .w_full(),
             );
         } else {
-            let key = match (category, web, query.is_empty()) {
-                (true, _, true) => "data.categoryTrendEmpty",
-                (true, _, false) => "data.categoryTrendNoMatch",
-                (_, true, true) => "data.webTrendEmpty",
-                (_, true, false) => "data.webTrendNoMatch",
-                (_, _, true) => "data.appTrendEmpty",
+            let key = match (category, query.is_empty()) {
+                (true, true) => "data.categoryTrendEmpty",
+                (true, false) => "data.categoryTrendNoMatch",
+                (_, true) => "data.appTrendEmpty",
                 _ => "data.appTrendNoMatch",
             };
             list = list.child(

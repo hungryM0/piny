@@ -12,10 +12,6 @@ pub const DEFAULT_EXPORT_FIELDS: &[&str] = &[
     "app_name",
     "exe_name",
     "window_title",
-    "domain",
-    "normalized_domain",
-    "url",
-    "page_title",
 ];
 
 pub const ALL_EXPORT_FIELDS: &[&str] = &[
@@ -27,10 +23,6 @@ pub const ALL_EXPORT_FIELDS: &[&str] = &[
     "app_name",
     "exe_name",
     "window_title",
-    "domain",
-    "normalized_domain",
-    "url",
-    "page_title",
     "category_id",
     "local_date",
     "local_week",
@@ -41,15 +33,7 @@ pub const ALL_EXPORT_FIELDS: &[&str] = &[
     "source_key",
     "source_name",
     "session_id",
-    "web_segment_id",
     "continuity_group_start_time",
-    "browser_client_id",
-    "browser_kind",
-    "browser_exe_name",
-    "favicon_url",
-    "web_source",
-    "created_at",
-    "updated_at",
     "category_color",
 ];
 

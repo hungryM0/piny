@@ -17,7 +17,6 @@ fn day(start: i64) -> HistoryDay {
         timeline_merge_gap_ms: 0,
         colors: Default::default(),
         custom_colors: Default::default(),
-        favicons: Default::default(),
         hours: [0; 24],
         category_hours: Default::default(),
         categories: vec![],
@@ -36,7 +35,7 @@ fn wait_for_day(
             if let FromWindow::Request(id, request) = msg {
                 match *request {
                     WindowRequest::HistoryModes(None) => {
-                        client.test_answer(id, Reply::HistoryModes(([0; 2], false)))
+                        client.test_answer(id, Reply::HistoryModes([0; 2]))
                     }
                     WindowRequest::HistoryZoom(None) | WindowRequest::DetailZoom(None) => {
                         client.test_answer(id, Reply::Zoom(4.))
@@ -182,15 +181,10 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
                 if let FromWindow::Request(id, request) = message {
                     match *request {
                         WindowRequest::HistoryModes(None) => {
-                            client.test_answer(id, Reply::HistoryModes(([0; 2], false)))
+                            client.test_answer(id, Reply::HistoryModes([0; 2]))
                         }
                         WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
-                        WindowRequest::History {
-                            day,
-                            app: None,
-                            web: false,
-                            ..
-                        } => return (id, day),
+                        WindowRequest::History { day, app: None, .. } => return (id, day),
                         WindowRequest::History { .. } => panic!("unexpected history source"),
                         _ => {}
                     }

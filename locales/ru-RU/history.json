@@ -8,7 +8,6 @@
   "history.daySummary": "Сводка за день",
   "history.distributionByApp": "Прил.",
   "history.distributionByCategory": "Категории",
-  "history.distributionByWeb": "Сайты",
   "history.emptyDay": "За этот день нет записей",
   "history.emptyTimelineWindow": "За этот интервал нет записей",
   "history.horizontalTimeline.ariaLabel": "Горизонтальная шкала дня",
@@ -26,7 +25,6 @@
   "history.summaryDuration": "Длительность",
   "history.showTimelineByApp": "Показать по прил.",
   "history.showTimelineByCategory": "Показать по категориям",
-  "history.showTimelineByWeb": "Показать по сайтам",
   "history.showTotalHourlyActivity": "Показать общую активность",
   "history.timeline": "Хронология",
   "history.timelineAppLanes": "Дорожки прил.",
@@ -37,15 +35,11 @@
   "history.timelineIncreaseHours": "Увеличить на один час",
   "history.timelineInteractionHint": "Колесо меняет масштаб на 0,2 часа; перетаскивание или горизонтальная прокрутка сдвигают шкалу",
   "history.timelineModeSwitch": {"$type":"message","body":{"$op":"concat","parts":["Сейчас: ",{"$op":"arg","name":"current"},"; переключить на: ",{"$op":"arg","name":"next"},""]}},
-  "history.timelineTabApp": "Прил.",
-  "history.timelineTabWeb": "Сайты",
-  "history.timelineWebLanes": "Дорожки сайтов",
   "history.timelineWindowHours": "Интервал времени в часах",
   "history.timelineWindowLabel": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"start"}," - ",{"$op":"arg","name":"end"},""]}},
   "history.timelineZoom": "Масштаб шкалы времени",
   "history.title": "История",
   "history.titleDetails": "Сведения о заголовках",
   "history.titleRowCount": {"$type":"message","body":{"$op":"concat","parts":["Заголовки: ",{"$op":"arg","name":"count"},""]}},
-  "history.untilNow": "по настоящее время",
-  "history.webTimelineUntitledPage": "Страница без заголовка"
+  "history.untilNow": "по настоящее время"
 }

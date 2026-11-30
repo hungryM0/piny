@@ -8,7 +8,6 @@
   "history.daySummary": "当日摘要",
   "history.distributionByApp": "应用",
   "history.distributionByCategory": "分类",
-  "history.distributionByWeb": "网页",
   "history.emptyDay": "这一天暂无记录",
   "history.emptyTimelineWindow": "当前时间段暂无记录",
   "history.horizontalTimeline.ariaLabel": "横向日内时间轴",
@@ -26,7 +25,6 @@
   "history.summaryDuration": "时长",
   "history.showTimelineByApp": "按应用显示",
   "history.showTimelineByCategory": "按分类显示",
-  "history.showTimelineByWeb": "按网页显示",
   "history.showTotalHourlyActivity": "显示总活动",
   "history.timeline": "时间线",
   "history.timelineAppLanes": "应用分轨",
@@ -37,15 +35,11 @@
   "history.timelineIncreaseHours": "增加一小时",
   "history.timelineInteractionHint": "滚轮每次缩放 0.2 小时，拖动或横向滚动平移时间轴",
   "history.timelineModeSwitch": {"$type":"message","body":{"$op":"concat","parts":["当前按",{"$op":"arg","name":"current"},"显示，切换到",{"$op":"arg","name":"next"},""]}},
-  "history.timelineTabApp": "应用",
-  "history.timelineTabWeb": "网页",
-  "history.timelineWebLanes": "网页分轨",
   "history.timelineWindowHours": "时间窗口小时数",
   "history.timelineWindowLabel": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"start"}," - ",{"$op":"arg","name":"end"},""]}},
   "history.timelineZoom": "时间轴缩放",
   "history.title": "历史",
   "history.titleDetails": "标题详情",
   "history.titleRowCount": {"$type":"message","body":{"$op":"concat","parts":["标题 ",{"$op":"arg","name":"count"},""]}},
-  "history.untilNow": "至今",
-  "history.webTimelineUntitledPage": "无标题网页"
+  "history.untilNow": "至今"
 }

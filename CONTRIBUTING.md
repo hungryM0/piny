@@ -34,7 +34,6 @@ Read the owner for the change you are making.
 - [`docs/quality.md`](docs/quality.md)
 - [`docs/architecture.md`](docs/architecture.md)
 - [`docs/localization.md`](docs/localization.md)
-- [`docs/web-sync-protocol.md`](docs/web-sync-protocol.md)
 - [`docs/ui.md`](docs/ui.md) for UI work
 - [`docs/release.md`](docs/release.md) for release work
 
@@ -671,7 +670,6 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 - [`docs/quality.md`](docs/quality.md)
 - [`docs/architecture.md`](docs/architecture.md)
 - [`docs/localization.md`](docs/localization.md)
-- [`docs/web-sync-protocol.md`](docs/web-sync-protocol.md)
 - UI 改动请阅读 [`docs/ui.md`](docs/ui.md)
 - 发布改动请阅读 [`docs/release.md`](docs/release.md)
 

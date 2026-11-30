@@ -289,7 +289,6 @@ fn category_manager_drafts_and_persistence() -> Result<(), Error> {
             ("__category_label_override::custom:category_research","Research"),
             ("__category_color_override::custom:category_research","#112233"),
             ("__app_override::studio.exe",r##"{"category":"custom:category_research","displayName":"Studio","color":"#AABBCC","captureTitle":false}"##),
-            ("__web_domain_override::example.com",r#"{"category":"custom:category_research","enabled":false,"knownDomain":true}"#),
         ] { sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)").bind(key).bind(value).execute(&mut c).await?; }
         Ok::<_,Error>(())
     })?;
@@ -510,12 +509,6 @@ fn category_manager_drafts_and_persistence() -> Result<(), Error> {
     assert_eq!(app["category"], "office");
     assert_eq!(app["color"], "#AABBCC");
     assert_eq!(app["captureTitle"], false);
-    let web: serde_json::Value = serde_json::from_str(
-        &setting(&db, "__web_domain_override::example.com").ok_or("web missing")?,
-    )?;
-    assert_eq!(web["category"], "office");
-    assert_eq!(web["enabled"], false);
-    assert_eq!(web["knownDomain"], true);
     assert_eq!(
         setting(&db, "__category_color_override::office").as_deref(),
         Some("#6f7ae6")
@@ -533,29 +526,21 @@ fn category_manager_drafts_and_persistence() -> Result<(), Error> {
     })?;
     close_manager(hwnd)?;
     click(hwnd, "Save")?;
-    wait("app and website become unclassified", || {
-        [
-            "__app_override::studio.exe",
-            "__web_domain_override::example.com",
-        ]
-        .iter()
-        .all(|key| {
-            setting(&db, key)
-                .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
-                .is_some_and(|value| value["category"] == "other")
-        })
-        .then_some(())
+    wait("app becomes unclassified", || {
+        ["__app_override::studio.exe"]
+            .iter()
+            .all(|key| {
+                setting(&db, key)
+                    .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
+                    .is_some_and(|value| value["category"] == "other")
+            })
+            .then_some(())
     })?;
     let app: serde_json::Value =
         serde_json::from_str(&setting(&db, "__app_override::studio.exe").ok_or("app deleted")?)?;
     assert_eq!(app["displayName"], "Studio");
     assert_eq!(app["color"], "#AABBCC");
     assert_eq!(app["captureTitle"], false);
-    let web: serde_json::Value = serde_json::from_str(
-        &setting(&db, "__web_domain_override::example.com").ok_or("website deleted")?,
-    )?;
-    assert_eq!(web["enabled"], false);
-    assert_eq!(web["knownDomain"], true);
     let count: i64 = rt.block_on(async {
         let mut c =
             SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;

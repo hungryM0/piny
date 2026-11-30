@@ -29,13 +29,8 @@ pub(super) struct DataFrame {
     pub(super) heat_day_indices: HashMap<NaiveDate, usize>,
     pub(super) series_totals: Vec<i64>,
     pub(super) total: i64,
-    icons: HashMap<String, FrameIcon>,
+    icons: HashMap<String, Option<super::icons::SourceIcon>>,
     revision: u64,
-}
-
-pub(super) struct FrameIcon {
-    source: Option<String>,
-    value: std::cell::OnceCell<Option<super::icons::SourceIcon>>,
 }
 
 #[derive(Default)]
@@ -70,7 +65,11 @@ fn version(client: &Client) -> (NaiveDate, Locale, u64) {
 }
 
 impl DataPage {
-    pub(super) fn release_frame(&mut self, retained: &HashMap<String, FrameIcon>, cx: &mut App) {
+    pub(super) fn release_frame(
+        &mut self,
+        retained: &HashMap<String, Option<super::icons::SourceIcon>>,
+        cx: &mut App,
+    ) {
         let Some(frame) = self.frame.take() else {
             return;
         };
@@ -78,10 +77,10 @@ impl DataPage {
             .icons
             .into_iter()
             .filter_map(|(key, icon)| {
-                let pixels = &icon.value.get()?.as_ref()?.prepared()?.pixels;
+                let pixels = &icon.as_ref()?.prepared()?.pixels;
                 let keep = retained
                     .get(&key)
-                    .and_then(|next| next.value.get()?.as_ref()?.prepared())
+                    .and_then(|next| next.as_ref()?.prepared())
                     .is_some_and(|next| Arc::ptr_eq(pixels, &next.pixels));
                 (!keep).then(|| pixels.clone())
             })
@@ -96,11 +95,7 @@ impl DataPage {
     }
 
     pub(super) fn icon(&self, key: &str) -> Option<&super::icons::SourceIcon> {
-        let entry = self.frame.as_ref()?.icons.get(key)?;
-        entry
-            .value
-            .get_or_init(|| self.cache.icons.site(entry.source.as_deref()?))
-            .as_ref()
+        self.frame.as_ref()?.icons.get(key)?.as_ref()
     }
 
     pub(crate) fn ready_to_present(&self) -> bool {
@@ -108,16 +103,16 @@ impl DataPage {
     }
 
     pub(crate) fn take_cache(&mut self) -> DataCache {
-        self.cache.icons.trim(self.data_kind);
+        self.cache.icons.trim();
         mem::take(&mut self.cache)
     }
 
-    fn panel_request(&self, today: NaiveDate) -> Option<PanelRequest> {
+    fn panel_request(&self, today: NaiveDate) -> PanelRequest {
         let detailed = self.client.navigation.get().data_detailed;
         let (target, kind, year) = if detailed {
             (
                 RangeTarget::Destination,
-                self.detail_kind()?,
+                self.client.navigation.get().data_kind,
                 self.trend_heat_year,
             )
         } else {
@@ -128,7 +123,7 @@ impl DataPage {
             .bounds(today)
             .and_then(|(a, b)| noon(a).zip(noon(b)));
         let (start, end) = heatmap_range(year, today);
-        Some(PanelRequest {
+        PanelRequest {
             detailed,
             selection,
             year,
@@ -137,7 +132,7 @@ impl DataPage {
                 range: noon(start).zip(noon(end.min(today))),
                 kind,
             },
-        })
+        }
     }
 
     pub(super) fn load_panel(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -149,12 +144,7 @@ impl DataPage {
             };
             self.read = None;
         }
-        let Some(request) = self.panel_request(stamp.0) else {
-            self.read = None;
-            self.error = self.modes_read.is_none();
-            cx.notify();
-            return;
-        };
+        let request = self.panel_request(stamp.0);
         if self
             .read
             .as_ref()
@@ -255,11 +245,6 @@ impl DataPage {
         }
         let revision = self.client.activity_revision.get();
         let icons = if request.detailed {
-            let visible: std::collections::HashSet<_> = self
-                .visible_series(request.trend.kind, &trend, cx)
-                .into_iter()
-                .map(|s| s.key.as_str())
-                .collect();
             let previous = self
                 .frame
                 .as_ref()
@@ -268,23 +253,11 @@ impl DataPage {
                 .series
                 .iter()
                 .map(|s| {
-                    let source = (request.trend.kind == SeriesKind::Web)
-                        .then(|| s.favicon.clone())
-                        .flatten();
-                    let previous = previous
+                    let icon = previous
                         .and_then(|frame| frame.icons.get(&s.key))
-                        .filter(|old| old.source == source)
-                        .and_then(|old| old.value.get());
-                    let value = match previous {
-                        Some(pinned) => std::cell::OnceCell::from(pinned.clone()),
-                        None if source.is_some() && !visible.contains(s.key.as_str()) => {
-                            std::cell::OnceCell::new()
-                        }
-                        None => {
-                            std::cell::OnceCell::from(self.cache.icons.get(request.trend.kind, s))
-                        }
-                    };
-                    (s.key.clone(), FrameIcon { source, value })
+                        .cloned()
+                        .unwrap_or_else(|| self.cache.icons.get(request.trend.kind, s));
+                    (s.key.clone(), icon)
                 })
                 .collect()
         } else {

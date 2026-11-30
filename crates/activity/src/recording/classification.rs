@@ -38,7 +38,6 @@ impl Classification {
     pub async fn save_classification_rules(
         &self,
         app_rules: Vec<crate::AppRule>,
-        websites: Option<crate::WebsiteRuleDraft>,
         links: Vec<crate::AppLinkEdit>,
         categories: Vec<crate::CategoryEdit>,
     ) -> Result<(), ActivityError> {
@@ -49,7 +48,6 @@ impl Classification {
         super::classification_rules::save_classification_rules(
             &self.pool,
             &app_rules,
-            websites.as_ref(),
             &links,
             &categories,
         )
@@ -94,48 +92,5 @@ impl Classification {
             host.notify();
         }
         Ok(result)
-    }
-    pub async fn delete_website(
-        &self,
-        identity: String,
-        confirmed: Option<crate::DeletionImpact>,
-    ) -> Result<crate::DeletionImpact, ActivityError> {
-        use crate::data::classification_deletion::{run, Target};
-        let target = if let Some(root) = crate::domain::web_links::group_domain(&identity) {
-            Target::Group(root)
-        } else {
-            let domain = crate::domain::web_activity::normalize_domain(&identity)
-                .ok_or("invalid website identity")?;
-            if domain != identity {
-                return Err("invalid website identity".into());
-            }
-            Target::Web(domain)
-        };
-        let apply = confirmed.is_some();
-        let _guard = match &self.signals {
-            Some(host) => Some(host.projection().transition.lock().await),
-            None => None,
-        };
-        let result = run(&self.pool, &target, confirmed).await?;
-        if let Some(host) = self.signals.as_ref().filter(|_| apply) {
-            host.projection().note_tracking_policy_change();
-            host.notify();
-        }
-        Ok(result)
-    }
-    pub async fn remember_classification_mode(&self, web: bool) -> Result<(), ActivityError> {
-        use crate::data::repositories::app_settings::{
-            commit_app_setting_mutations, AppSettingMutation,
-        };
-        commit_app_setting_mutations(
-            &self.pool,
-            &[AppSettingMutation {
-                key: "classification_object_mode".into(),
-                value: if web { "web" } else { "app" }.into(),
-            }],
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        Ok(())
     }
 }

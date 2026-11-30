@@ -255,7 +255,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     cx.run_until_parked();
     client.test_answer(
         request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes(([0; 2], false)),
+        Reply::HistoryModes([0; 2]),
     );
     cx.run_until_parked();
     client.test_answer(
@@ -276,7 +276,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     cx.run_until_parked();
     client.test_answer(
         request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes(([0; 2], false)),
+        Reply::HistoryModes([0; 2]),
     );
     cx.run_until_parked();
     client.test_answer(
@@ -290,7 +290,6 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
             timeline_merge_gap_ms: 0,
             colors: Default::default(),
             custom_colors: Default::default(),
-            favicons: Default::default(),
             hours: [0; 24],
             category_hours: Default::default(),
             categories: vec![],

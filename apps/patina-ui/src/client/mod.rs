@@ -147,7 +147,6 @@ impl Client {
                 | WindowRequest::SavePreferences(..)
                 | WindowRequest::SaveRules(..)
                 | WindowRequest::DeleteApplication(_, Some(_))
-                | WindowRequest::DeleteWebsite(_, Some(_))
                 | WindowRequest::Storage(
                     StorageRequest::Import { .. }
                         | StorageRequest::DeleteBatch(_)

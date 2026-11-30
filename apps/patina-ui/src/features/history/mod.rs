@@ -16,7 +16,6 @@ mod cache;
 mod calendar;
 pub(crate) use cache::HistoryCache;
 mod detail;
-mod icons;
 mod records;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
@@ -33,24 +32,16 @@ enum Overlay {
 struct HistoryIcon {
     image: Arc<Image>,
     color: Option<u32>,
-    source: Option<String>,
 }
 pub(crate) struct History {
     overlay: Option<(Overlay, FocusHandle, Option<FocusHandle>)>,
-    web: bool,
-    by_web: bool,
-    web_enabled: bool,
-    timeline_web: bool,
-    web_data: Option<timeline::DisplayDay>,
-    web_error: bool,
-    favicon_read: Option<Task<()>>,
     by_category: bool,
     timeline_categories: bool,
     modes_ready: bool,
     calendar: Option<calendar::Calendar>,
     date_trigger: calendar::DateTrigger,
     overlay_date_trigger: calendar::DateTrigger,
-    distribution_focus: [FocusHandle; 3],
+    distribution_focus: [FocusHandle; 2],
 
     quick_edit: Option<Entity<crate::features::page_controls::quick_edit::QuickEdit>>,
     client: Rc<Client>,
@@ -88,7 +79,6 @@ impl History {
         &mut self,
         key: String,
         name: String,
-        web: bool,
         position: Point<Pixels>,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -99,7 +89,6 @@ impl History {
                 self.client.clone(),
                 key,
                 name,
-                web,
                 position,
                 win,
                 cx,
@@ -237,13 +226,7 @@ impl History {
             )
     }
 
-    fn open_detail(
-        &mut self,
-        target: (String, String),
-        web: bool,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_detail(&mut self, target: (String, String), win: &mut Window, cx: &mut Context<Self>) {
         self.read = None;
         self.detail_trigger = win.focused(cx);
         win.focus(&self.detail_focus, cx);
@@ -252,11 +235,10 @@ impl History {
                 .icons
                 .get(&target.0)
                 .map(|icon| (icon.image.clone(), icon.color));
-            Self::new_source(
+            Self::new(
                 self.client.clone(),
                 self.presented_date(),
                 Some(target),
-                web,
                 win,
                 cx,
             )
@@ -271,29 +253,12 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_source(client, date, target, false, win, cx)
-    }
-    pub(crate) fn new_source(
-        client: Rc<Client>,
-        date: i64,
-        target: Option<(String, String)>,
-        web: bool,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
         let detail = target.is_some();
         let hours = if detail { 24. } else { 4. };
         let zoom_view = timeline::ZoomState::new(hours, cx);
         let mut this = Self {
             quick_edit: None,
             overlay: None,
-            web,
-            by_web: false,
-            web_enabled: false,
-            timeline_web: false,
-            web_data: None,
-            web_error: false,
-            favicon_read: None,
             by_category: false,
             timeline_categories: false,
             modes_ready: false,
@@ -320,7 +285,7 @@ impl History {
             hours,
             zoom_loaded: false,
             zoom_view,
-            records_view: records::RecordsState::new(cx),
+            records_view: records::RecordsState::new(),
             offset: None,
             plot_bounds: Default::default(),
             drag: None,
@@ -384,24 +349,15 @@ impl History {
         let date = self.date;
         let app = self.target.as_ref().map(|t| t.0.clone());
         let titles = self.titles;
-        let web = self.web;
         let load_zoom = !self.zoom_loaded;
         self.read = Some(cx.spawn(async move |view, cx| {
             let modes = client.history_modes(None).await;
-            let read_web_overview = !web && app.is_none() && !matches!(modes, Ok((_, false)));
             let _ = view.update(cx, |this, cx| {
-                if let Ok((modes, enabled)) = modes {
-                    this.web_enabled = enabled;
-                    if !this.modes_ready && this.target.is_none() {
-                        this.apply_modes(modes, enabled);
-                    }
-                    if !enabled {
-                        this.by_web = false;
-                        this.timeline_web = false;
-                        this.records_view.web = false;
-                        this.web_data = None;
-                        this.web_error = false;
-                    }
+                if let Ok(modes) = modes
+                    && !this.modes_ready
+                    && this.target.is_none()
+                {
+                    this.apply_modes(modes);
                 }
                 this.modes_ready = true;
                 cx.notify();
@@ -425,11 +381,9 @@ impl History {
             let mut checked_at = Instant::now();
             loop {
                 let version = (client.locale.get(), client.activity_revision.get());
-                let app_read = client.history(date, app.clone(), titles, web);
-                let web_read = read_web_overview.then(|| client.history(date, None, titles, true));
-                let result = app_read.await;
+                let result = client.history(date, app.clone(), titles).await;
                 let mut images = Vec::new();
-                if !web && let Ok(day) = &result {
+                if let Ok(day) = &result {
                     if checked_at.elapsed() >= Duration::from_secs(60) {
                         checked.clear();
                         checked_at = Instant::now();
@@ -451,10 +405,7 @@ impl History {
                         }
                     }
                 }
-                let web_result = match web_read {
-                    Some(read) => Some(read.await),
-                    None => None,
-                };
+
                 let repeat = view.update(cx, |this, cx| {
                     if this.date != date {
                         return false;
@@ -473,27 +424,12 @@ impl History {
                                 this.cache_day();
                                 this.offset = None;
                             }
-                            if let Some(web_result) = web_result {
-                                match web_result {
-                                    Ok(day) => {
-                                        this.web_data = Some(day.into());
-                                        this.web_error = false;
-                                    }
-                                    Err(_) => {
-                                        this.web_data = None;
-                                        this.web_error = true;
-                                    }
-                                }
-                            }
+
                             this.icons.retain(|key, _| {
                                 this.target
                                     .as_ref()
                                     .is_some_and(|(target, _)| target == key)
                                     || day.apps.iter().any(|app| &app.0 == key)
-                                    || this
-                                        .web_data
-                                        .as_ref()
-                                        .is_some_and(|d| d.apps.iter().any(|app| &app.0 == key))
                             });
                             for (key, bytes) in images {
                                 if !this
@@ -504,7 +440,6 @@ impl History {
                                     this.icons.insert(
                                         key,
                                         HistoryIcon {
-                                            source: None,
                                             color: patina_activity_model::icon_color(&bytes),
                                             image: Arc::new(Image::from_bytes(
                                                 ImageFormat::Png,
@@ -526,7 +461,6 @@ impl History {
                             if this.target.is_some() && this.offset.is_none() {
                                 this.reset_zoom_position();
                             }
-                            this.load_favicons(cx);
                             this.error = false;
                         }
                         Err(_) => this.error = true,
@@ -550,13 +484,10 @@ impl History {
     fn change_day(&mut self, date: i64, cx: &mut Context<Self>) {
         self.date = date;
         self.records_view.close_details();
-        self.favicon_read = None;
         self.error = false;
-        if self.target.is_some() || self.web {
+        if self.target.is_some() {
             self.data = None;
-            self.web_data = None;
             self.offset = None;
-            self.web_error = false;
         } else if self.restore_day()
             && self.overlay.as_ref().is_some_and(|o| o.0 == Overlay::Zoom)
             && self.timeline_data().is_some()
@@ -736,7 +667,6 @@ impl History {
             legends,
             segments,
             actions: actions.into_any_element(),
-            notice: (self.timeline_web && self.web_error).then(|| tr("destinationDetail.dayError")),
             colors,
         })
     }
@@ -754,7 +684,7 @@ impl Render for History {
 
         use quietpro::Icon;
         let mut page = shell(colors);
-        let retry = (self.error || self.web_error).then(|| {
+        let retry = (self.error).then(|| {
             let accessible_name = tr("common.retry");
             quietpro::text_button("retry-history", tr("common.retry"), colors, true)
                 .accessibility_label(accessible_name)
@@ -888,28 +818,18 @@ impl Render for History {
                             let view = cx.weak_entity();
                             quietpro::segmented_with_medium_labels(
                                 ("distribution-mode", tr("data.destinationMode")),
-                                std::array::from_fn::<_, 3, _>(|i| {
-                                    let key = [
-                                        "data.destinationApp",
-                                        "data.destinationCategory",
-                                        "data.destinationWeb",
-                                    ][i];
+                                std::array::from_fn::<_, 2, _>(|i| {
+                                    let key =
+                                        ["data.destinationApp", "data.destinationCategory"][i];
                                     (i, tr(key), None, self.distribution_focus[i].clone())
-                                })
-                                .into_iter()
-                                .take(if self.web_enabled { 3 } else { 2 }),
-                                if self.by_web {
-                                    2
-                                } else {
-                                    usize::from(self.by_category)
-                                },
+                                }),
+                                usize::from(self.by_category),
                                 self.modes_ready,
                                 colors,
                                 quietpro::ControlSize::Medium,
                                 move |mode, _, cx| {
                                     let _ = view.update(cx, |this, cx| {
                                         this.by_category = mode == 1;
-                                        this.by_web = mode == 2;
                                         this.remember_modes(cx);
                                         cx.notify();
                                     });
@@ -925,11 +845,7 @@ impl Render for History {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col();
-            let distribution = if self.by_web {
-                self.web_data.as_ref()
-            } else {
-                day
-            };
+            let distribution = day;
             let distribution_total =
                 distribution.map_or(0, |d| d.apps.iter().map(|a| a.2).sum::<i64>());
             let distribution_color = |key: &str, background| {
@@ -976,11 +892,7 @@ impl Render for History {
                         SharedString::from(format!("history-icon-{key}")),
                         n.clone(),
                         self.icons.get(key).map(|icon| icon.image.clone()),
-                        if self.by_web {
-                            quietpro::Icon::Globe
-                        } else {
-                            quietpro::Icon::AppWindow
-                        },
+                        quietpro::Icon::AppWindow,
                         colors,
                     )
                     .into_any_element()
@@ -988,7 +900,6 @@ impl Render for History {
                 let mark = if !self.by_category && key != "activity:anonymous" {
                     let view = cx.entity().downgrade();
                     let accessible_target = target.clone();
-                    let web = self.by_web;
                     quietpro::unframed_app_icon_button(
                         SharedString::from(format!("open-history-{key}")),
                         open,
@@ -997,12 +908,12 @@ impl Render for History {
                     .child(mark)
                     .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
                         let _ = view.update(cx, |this, cx| {
-                            this.open_detail(accessible_target.clone(), web, win, cx);
+                            this.open_detail(accessible_target.clone(), win, cx);
                         });
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, win, cx| {
                         if event.is_keyboard() || event.click_count() == 2 {
-                            this.open_detail(target.clone(), web, win, cx);
+                            this.open_detail(target.clone(), win, cx);
                         }
                     }))
                     .into_any_element()
@@ -1011,7 +922,6 @@ impl Render for History {
                 };
                 let quick_key = key.to_owned();
                 let quick_name = n.clone();
-                let quick_web = self.by_web;
                 rows = rows.child(
                     quietpro::distribution_row(
                         SharedString::from(format!("dist-{key}")),
@@ -1043,7 +953,6 @@ impl Render for History {
                                     this.open_quick_edit(
                                         quick_key.clone(),
                                         quick_name.clone(),
-                                        quick_web,
                                         e.position,
                                         win,
                                         cx,
@@ -1054,7 +963,7 @@ impl Render for History {
                     ),
                 );
             }
-            if distribution.is_none() && (self.error || (self.by_web && self.web_error)) {
+            if distribution.is_none() && (self.error) {
                 rows = rows.child(label(tr("destinationDetail.dayError")));
             }
             right_col = right_col.child(rows);
@@ -1138,26 +1047,13 @@ impl History {
 }
 impl History {
     fn timeline_data(&self) -> Option<&timeline::DisplayDay> {
-        if self.timeline_web && !self.web {
-            self.web_data.as_ref()
-        } else {
-            self.data.as_ref()
-        }
+        self.data.as_ref()
     }
     fn timeline_mode_label(&self) -> String {
-        let current = if self.timeline_web || self.web {
-            "data.destinationWeb"
-        } else if self.timeline_categories {
-            "data.destinationCategory"
+        let (current, next) = if self.timeline_categories {
+            ("data.destinationCategory", "data.destinationApp")
         } else {
-            "data.destinationApp"
-        };
-        let next = if self.timeline_web || (self.timeline_categories && !self.web_enabled) {
-            "data.destinationApp"
-        } else if self.timeline_categories && self.web_enabled {
-            "data.destinationWeb"
-        } else {
-            "data.destinationCategory"
+            ("data.destinationApp", "data.destinationCategory")
         };
         format_text(
             self.client.locale.get(),
@@ -1168,25 +1064,14 @@ impl History {
             ],
         )
     }
-    fn apply_modes(&mut self, modes: [u8; 2], enabled: bool) {
-        self.web_enabled = enabled;
+    fn apply_modes(&mut self, modes: [u8; 2]) {
         self.by_category = modes[0] == 1;
-        self.by_web = modes[0] == 2 && enabled;
         self.timeline_categories = modes[1] == 1;
-        self.timeline_web = modes[1] == 2 && enabled;
     }
     fn modes(&self) -> [u8; 2] {
         [
-            if self.by_web {
-                2
-            } else {
-                u8::from(self.by_category)
-            },
-            if self.timeline_web {
-                2
-            } else {
-                u8::from(self.timeline_categories)
-            },
+            u8::from(self.by_category),
+            u8::from(self.timeline_categories),
         ]
     }
     fn remember_modes(&self, cx: &mut Context<Self>) {
@@ -1204,15 +1089,7 @@ impl History {
         }
         self.drag = None;
         self.records_view.close_details();
-        if self.timeline_web {
-            self.timeline_web = false;
-            self.timeline_categories = false;
-        } else if self.timeline_categories {
-            self.timeline_categories = false;
-            self.timeline_web = self.web_enabled;
-        } else {
-            self.timeline_categories = true;
-        }
+        self.timeline_categories = !self.timeline_categories;
         self.remember_modes(cx);
         cx.notify();
     }

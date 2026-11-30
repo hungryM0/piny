@@ -37,12 +37,11 @@ impl ActivityQueries {
         analysis::load(self.pool.clone(), range, kind, locale).await
     }
 
-    pub async fn history_source(
+    pub async fn history(
         &self,
         day: i64,
         app: Option<String>,
         titles: bool,
-        web: bool,
         locale: Locale,
         last_successful_sample_ms: Option<i64>,
     ) -> Result<crate::HistoryDay, String> {
@@ -53,7 +52,6 @@ impl ActivityQueries {
             titles,
             last_successful_sample_ms,
             locale,
-            web,
         )
         .await
     }

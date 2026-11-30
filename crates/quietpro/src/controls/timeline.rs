@@ -19,7 +19,6 @@ pub struct TimelineOverview {
     pub legends: Vec<(String, Rgba)>,
     pub segments: Vec<TimelineSegment>,
     pub actions: AnyElement,
-    pub notice: Option<String>,
     pub colors: Palette,
 }
 
@@ -156,7 +155,7 @@ impl RenderOnce for TimelineOverview {
             .child(heading(self.title).flex_none())
             .child(legends)
             .child(div().flex().flex_none().child(self.actions));
-        let mut body = div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(px(crate::CARD_TITLE_GAP))
@@ -211,15 +210,8 @@ impl RenderOnce for TimelineOverview {
             .flex_none()
             .line_height(px(20.))
             .children(["00:00", "06:00", "12:00", "18:00", "24:00"]);
-        body = body.child(div().flex().flex_col().gap(px(8.)).child(track).child(axis));
-        if let Some(notice) = self.notice {
-            body = body.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.secondary)
-                    .child(notice),
-            );
-        }
+        let body = body.child(div().flex().flex_col().gap(px(8.)).child(track).child(axis));
+
         content_card(c.border, c.panel).flex_none().child(body)
     }
 }
@@ -269,7 +261,6 @@ mod tests {
                         .collect(),
                         segments: vec![],
                         actions: div().w(px(84.)).into_any_element(),
-                        notice: None,
                         colors,
                     })
                 })

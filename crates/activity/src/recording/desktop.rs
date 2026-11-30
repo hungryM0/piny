@@ -241,8 +241,6 @@ impl RecordingControl {
             .map_err(|e| e.to_string())?;
             host.pause()
                 .set_after_write(paused, platform::clock::unix_timestamp_millis_i64());
-            host.titles().clear_browser_title();
-            host.titles().clear_anonymous_web();
             host.projection().note_tracking_policy_change();
             host.notify();
             Ok(())

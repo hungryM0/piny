@@ -21,7 +21,7 @@ async fn load_preferences_in_tx(
         "SELECT key,value FROM settings WHERE key IN (
          'timeline_merge_gap_secs','idle_timeout_secs','min_session_secs','refresh_interval_secs',
          'tracking_paused','title_recording_enabled','language','theme_mode','window_scale','color_scheme_light','color_scheme_dark',
-         'show_tray_icon','close_behavior','launch_at_login','start_minimized','web_activity_enabled','web_activity_port','web_activity_token',
+         'show_tray_icon','close_behavior','launch_at_login','start_minimized',
          'remote_status_bridge_enabled','remote_status_bridge_url','remote_status_bridge_token','remote_status_bridge_machine_id')",
     )
     .fetch_all(&mut **tx)
@@ -48,11 +48,6 @@ async fn load_preferences_in_tx(
             .unwrap_or(default)
     };
     Ok(AppPreferences {
-        web: crate::WebActivityBridgeSettings::from_storage_values(
-            value("web_activity_port"),
-            value("web_activity_enabled"),
-            value("web_activity_token"),
-        ),
         remote: crate::RemoteStatusBridgeSettings::from_storage_values(
             value("remote_status_bridge_enabled"),
             value("remote_status_bridge_url"),
@@ -107,8 +102,6 @@ pub(super) async fn save_preferences(
             ("window_scale", i64::from(preferences.window_scale)),
             ("tracking_paused", i64::from(preferences.paused)),
             ("title_recording_enabled", i64::from(preferences.titles)),
-            ("web_activity_enabled", i64::from(preferences.web.enabled)),
-            ("web_activity_port", i64::from(preferences.web.port)),
             (
                 "remote_status_bridge_enabled",
                 i64::from(preferences.remote.enabled),
@@ -154,12 +147,6 @@ pub(super) async fn save_preferences(
         crate::CloseBehavior::Exit => "exit",
     };
     for (key, from, to, current) in [
-        (
-            "web_activity_token",
-            original.web.token.as_str(),
-            edited.web.token.as_str(),
-            stored.web.token.as_str(),
-        ),
         (
             "remote_status_bridge_url",
             original.remote.url.as_str(),
@@ -219,18 +206,8 @@ pub(super) async fn save_preferences(
         .await
         .map_err(|e| e.to_string())?;
     let now = crate::platform::clock::unix_timestamp_millis_i64();
-    if original.titles != edited.titles || original.web != edited.web {
-        if original.titles != edited.titles && !edited.titles {
-            crate::data::repositories::sessions::disable_active_title_tx(&mut tx, now)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        crate::data::repositories::web_activity::end_active_segment_tx(&mut tx, now)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    if original.web != edited.web {
-        crate::data::repositories::anonymous_activity::seal_web_tx(&mut tx, now)
+    if original.titles != edited.titles && !edited.titles {
+        crate::data::repositories::sessions::disable_active_title_tx(&mut tx, now)
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -427,10 +404,6 @@ impl Preferences {
         let committed = save_preferences(self.pool.clone(), &old, &next).await?;
         if let Some(live) = &self.live {
             let host = &live.signals;
-            if old.web != next.web || old.paused != next.paused {
-                host.titles().clear_browser_title();
-                host.titles().clear_anonymous_web();
-            }
             if old.paused != next.paused {
                 host.pause().set_after_write(
                     next.paused,
@@ -440,7 +413,7 @@ impl Preferences {
             if old.titles != next.titles {
                 host.titles().set_enabled(next.titles);
             }
-            if old.web != next.web || old.remote != next.remote {
+            if old.remote != next.remote {
                 live.bridges.apply(&committed);
             }
             host.projection().note_tracking_policy_change();
@@ -456,11 +429,11 @@ impl Preferences {
             .await
     }
 
-    pub async fn history_modes(&self, modes: Option<[u8; 2]>) -> Result<([u8; 2], bool), String> {
+    pub async fn history_modes(&self, modes: Option<[u8; 2]>) -> Result<[u8; 2], String> {
         let pool = self.pool.clone();
 
         if let Some(modes) = modes {
-            if modes[0] > 2 || modes[1] > 2 {
+            if modes[0] > 1 || modes[1] > 1 {
                 return Err("invalid history modes".into());
             }
             sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
@@ -475,11 +448,7 @@ impl Preferences {
         .and_then(|v| serde_json::from_str::<[u8; 2]>(&v).ok())
         .filter(|v| v[0] <= 2 && v[1] <= 2)
         .unwrap_or_default();
-        let enabled = super::preferences::load_preferences(pool)
-            .await?
-            .web
-            .enabled;
-        Ok((modes, enabled))
+        Ok(modes.map(|mode| if mode == 1 { 1 } else { 0 }))
     }
 
     pub async fn history_zoom(&self, hours: Option<f32>) -> Result<f32, String> {

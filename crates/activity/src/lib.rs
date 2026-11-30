@@ -21,9 +21,7 @@ pub use data::classification_deletion::Impact as DeletionImpact;
 pub use domain::classification::default_category_color;
 pub use patina_i18n::{format_text, localized_data, text, Locale};
 
-pub use domain::settings::{
-    CloseBehavior, DesktopBehaviorSettings, RemoteStatusBridgeSettings, WebActivityBridgeSettings,
-};
+pub use domain::settings::{CloseBehavior, DesktopBehaviorSettings, RemoteStatusBridgeSettings};
 
 pub use color::app_color as default_app_color;
 pub use color::icon_color;
@@ -49,7 +47,7 @@ pub use history::{HistoryDay, HistoryRecord};
 pub use analysis::{Series, SeriesKind, Trends};
 
 pub use recording::classification_rules::{
-    AppLinkEdit, AppRule, CategoryEdit, ClassificationRules, WebsiteRule, WebsiteRuleDraft,
+    AppLinkEdit, AppRule, CategoryEdit, ClassificationRules,
 };
 pub use recording::preferences::{load_preferences as load_app_preferences, AppPreferences, Theme};
 

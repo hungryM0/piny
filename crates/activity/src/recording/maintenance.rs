@@ -20,7 +20,6 @@ impl<'runtime> ActivityMaintenance<'runtime> {
         let _entered = runtime.enter();
         let tasks = vec![
             runtime.spawn(crate::data::activity_read_model::maintain(pool)),
-            runtime.spawn(bridges.clone().expire()),
             runtime.spawn(storage.clone().run_jobs()),
         ];
         bridges.apply(preferences);
@@ -36,7 +35,8 @@ impl<'runtime> ActivityMaintenance<'runtime> {
             return Ok(());
         }
         self.runtime.block_on(async {
-            tokio::join!(self.bridges.stop(), self.storage.stop());
+            self.bridges.stop();
+            self.storage.stop().await;
             let mut stopped = Ok(());
             for task in self.tasks.drain(..) {
                 task.abort();
