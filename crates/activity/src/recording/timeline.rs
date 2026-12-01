@@ -4,7 +4,7 @@ use crate::domain::{
         resolve_activity_precedence, should_track_activity_fact, ActivityOrigin,
         OwnedActivityRange, ANONYMOUS_ACTIVITY_KEY,
     },
-    classification::ClassificationSnapshot,
+    app_management::AppSettingsSnapshot,
 };
 use sqlx::{Sqlite, Transaction};
 
@@ -24,15 +24,13 @@ pub(super) async fn merge_gap_ms(tx: &mut Transaction<'_, Sqlite>) -> Result<i64
 pub(super) struct TimelineApp {
     pub key: String,
     pub name: String,
-    pub category: String,
-    pub category_color: u32,
     pub custom_color: Option<u32>,
     pub fallback_color: u32,
 }
 
 impl TimelineApp {
     pub fn resolve(
-        mapping: &ClassificationSnapshot,
+        mapping: &AppSettingsSnapshot,
         exe: &str,
         name: &str,
         locale: crate::Locale,
@@ -41,9 +39,7 @@ impl TimelineApp {
             let name = crate::text(locale, "common.anonymousActivity");
             return Some(Self {
                 key: exe.into(),
-                category: name.clone(),
                 name,
-                category_color: 0x8f98a8,
                 fallback_color: 0x8f98a8,
                 custom_color: None,
             });
@@ -63,18 +59,10 @@ impl TimelineApp {
                 }
             })
             .to_owned();
-        let category = mapping.resolve_session_category(exe);
-        let category_color = super::today::parse_color(&category.color).unwrap_or(0x8f98a8);
-        let fallback_color = if category.id == "other" {
-            crate::color::app_color(&key)
-        } else {
-            category_color
-        };
+        let fallback_color = crate::color::app_color(&key);
         Some(Self {
             key,
             name,
-            category: category.label,
-            category_color,
             custom_color: color.and_then(super::today::parse_color),
             fallback_color,
         })

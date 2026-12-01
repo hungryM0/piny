@@ -1,24 +1,14 @@
 use crate::{
-    HOURLY_AXIS_GAP, HOURLY_BAR_TOP_RADIUS, HOURLY_BAR_WIDTH, Palette, dot_pattern,
+    HOURLY_AXIS_GAP, HOURLY_BAR_TOP_RADIUS, HOURLY_BAR_WIDTH, Palette,
     layout::{CHART_TOOLTIP_WIDTH, chart_axis_labels},
     tooltip_surface,
 };
 use gpui_kit::{prelude::*, *};
-use std::{fmt::Write, time::Duration};
-
-pub struct HourlySegment {
-    pub label: String,
-    pub value: String,
-    pub fraction: f32,
-    pub color: Rgba,
-    pub dotted: bool,
-}
+use std::time::Duration;
 
 pub struct HourlyBar {
     pub label: String,
     pub fraction: f32,
-    /// Supply segments from the baseline up. The tooltip lists them from the top down.
-    pub segments: Vec<HourlySegment>,
 }
 
 #[derive(IntoElement)]
@@ -35,7 +25,6 @@ struct ChartState {
     hovered: Option<usize>,
     focused: Option<usize>,
     hide: Option<Task<()>>,
-    scroll: ScrollHandle,
 }
 
 impl ChartState {
@@ -47,7 +36,6 @@ impl ChartState {
                     state.hide = None;
                     state.hovered = None;
                     state.focused = Some(hour);
-                    state.scroll.set_offset(Point::default());
                     cx.notify();
                 });
             })
@@ -68,7 +56,6 @@ impl ChartState {
             hovered: None,
             focused: None,
             hide: None,
-            scroll: ScrollHandle::new(),
         }
     }
 
@@ -76,14 +63,10 @@ impl ChartState {
         if over {
             self.hide = None;
             if self.hovered != Some(hour) {
-                if self.hovered.or(self.focused) != Some(hour) {
-                    self.scroll.set_offset(Point::default());
-                }
                 self.hovered = Some(hour);
                 cx.notify();
             }
         } else if self.hovered == Some(hour) {
-            // Allow the pointer to cross from a column into its scrollable tooltip.
             self.hide = Some(cx.spawn(async move |view, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
@@ -98,7 +81,7 @@ impl ChartState {
         }
     }
 
-    fn key(&mut self, hour: usize, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if self.hovered.or(self.focused).is_none() {
             return;
         }
@@ -107,12 +90,6 @@ impl ChartState {
                 self.hide = None;
                 self.hovered = None;
                 self.focused = None;
-            }
-            key @ ("up" | "down") if self.hovered.or(self.focused) == Some(hour) => {
-                let offset = self.scroll.offset();
-                let delta = if key == "up" { 32. } else { -32. };
-                self.scroll
-                    .set_offset(point(offset.x, offset.y + px(delta)));
             }
             _ => return,
         }
@@ -137,10 +114,7 @@ impl RenderOnce for HourlyChart {
         let mut tooltip = None;
         let active = state.read(cx).hovered.or(state.read(cx).focused);
         for (hour, bar) in self.bars.into_iter().enumerate() {
-            let mut description = bar.label.clone();
-            for segment in bar.segments.iter().rev() {
-                let _ = write!(description, "\n{} {}", segment.label, segment.value);
-            }
+            let description = bar.label.clone();
             if bar.fraction > 0. && active == Some(hour) {
                 let hover = state.clone();
                 tooltip = Some(
@@ -154,26 +128,12 @@ impl RenderOnce for HourlyChart {
                         .when_else(hour < 12, |s| s.right_0(), |s| s.left_0())
                         .w(CHART_TOOLTIP_WIDTH)
                         .max_w_full()
-                        .max_h(px(180.))
-                        .overflow_y_scroll()
-                        .track_scroll(&state.read(cx).scroll)
                         .on_hover(move |over, _, cx| {
                             hover.update(cx, |s, cx| s.hover(hour, *over, cx))
                         })
-                        .child(bar.label)
-                        .children(bar.segments.iter().rev().map(|s| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .mt(px(4.))
-                                .child(div().flex_none().size(px(6.)).rounded_full().bg(s.color))
-                                .child(div().flex_1().min_w_0().child(s.label.clone()))
-                                .child(s.value.clone())
-                        })),
+                        .child(bar.label),
                 );
             }
-            let top = bar.segments.len().saturating_sub(1);
             let column = div()
                 .w(px(HOURLY_BAR_WIDTH))
                 .h(relative(bar.fraction.clamp(0., 1.)))
@@ -181,17 +141,7 @@ impl RenderOnce for HourlyChart {
                 .flex_col_reverse()
                 .overflow_hidden()
                 .rounded_t(px(HOURLY_BAR_TOP_RADIUS))
-                .bg(self.total_color)
-                .children(bar.segments.into_iter().enumerate().map(|(i, s)| {
-                    div()
-                        .relative()
-                        .overflow_hidden()
-                        .w_full()
-                        .h(relative(s.fraction))
-                        .when(i == top, |d| d.rounded_t(px(HOURLY_BAR_TOP_RADIUS)))
-                        .bg(s.color)
-                        .when(s.dotted, |d| d.child(dot_pattern(c.secondary)))
-                }));
+                .bg(self.total_color);
             plot = plot.child(
                 div()
                     .id(("hour", hour))
@@ -212,7 +162,7 @@ impl RenderOnce for HourlyChart {
                                 hover.update(cx, |s, cx| s.hover(hour, *over, cx))
                             })
                             .on_key_down(move |event, _, cx| {
-                                keys.update(cx, |s, cx| s.key(hour, event, cx))
+                                keys.update(cx, |s, cx| s.key(event, cx))
                             })
                     })
                     .child(column),

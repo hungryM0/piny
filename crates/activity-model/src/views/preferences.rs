@@ -6,7 +6,8 @@ pub enum MainSection {
     Today,
     History,
     Data,
-    Classification,
+    #[serde(alias = "Classification")]
+    AppManagement,
     Settings,
     About,
 }
@@ -15,9 +16,7 @@ pub enum MainSection {
 pub struct MainNavigation {
     pub section: MainSection,
     pub data_detailed: bool,
-    pub data_kind: super::analysis::SeriesKind,
     pub sidebar_labels: bool,
-    pub hourly_by_category: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]

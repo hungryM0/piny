@@ -11,7 +11,7 @@ pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_p
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::WEB_RECORDING_RETIREMENT_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::APP_CATEGORY_RETIREMENT_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
@@ -48,8 +48,8 @@ pub async fn prepare_pool_schema(pool: &Pool<Sqlite>, db_path: &Path) -> Result<
          SET key = '__ui_' || substr(old.key, 8),
              value = coalesce((SELECT current.value FROM settings AS current
                                WHERE current.key = '__ui_' || substr(old.key, 8)), old.value)
-         WHERE old.key IN ('__gpui_main_section', '__gpui_data_detailed', '__gpui_data_kind',
-             '__gpui_sidebar_labels', '__gpui_history_modes', '__gpui_detail_zoom_hours',
+         WHERE old.key IN ('__gpui_main_section', '__gpui_data_detailed',
+             '__gpui_sidebar_labels', '__gpui_detail_zoom_hours',
              '__gpui_history_zoom_hours', '__gpui_detail_min_secs')",
     )
     .execute(pool)
@@ -616,6 +616,7 @@ async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
         schema_contracts::has_reminder_identity_schema(pool).await?,
         schema_contracts::has_focus_history(pool).await?,
         schema_contracts::has_retired_web_recording(pool).await?,
+        schema_contracts::has_retired_app_categories(pool).await?,
         schema_contracts::has_pomodoro_completions_schema(pool).await?,
         schema_contracts::has_retired_timer(pool).await?,
         schema_contracts::has_unique_activity_reminder_targets(pool).await?,
@@ -651,6 +652,11 @@ async fn normalize_current_baseline_migration_history_for_pool(
         return Ok(false);
     }
 
+    let app_categories_retired = schema_contracts::has_retired_app_categories(pool).await?;
+    if app_categories_retired && !has_import_data_schema(pool).await? {
+        import_schema::repair_isolated_import_indexes(pool).await?;
+    }
+
     let mut expected = expected_migration_metadata();
     if !has_base_tools_schema(pool).await? {
         expected.truncate(1);
@@ -673,7 +679,10 @@ async fn normalize_current_baseline_migration_history_for_pool(
     }
     let revision_limit = schema_contracts::schema_revision_limit(pool).await?;
     expected.truncate(expected.len().min(revision_limit));
-    if expected.is_empty() {
+    if expected.is_empty()
+        || (app_categories_retired
+            && expected.len() < schema::APP_CATEGORY_RETIREMENT_VERSION as usize)
+    {
         return Ok(false);
     }
 
@@ -733,7 +742,7 @@ mod tests {
         prepare_pool_schema(&pool, path).await.unwrap();
         pool.execute(
             "INSERT INTO settings(key,value) VALUES
-            ('__gpui_history_modes','[2,1,1]'), ('__gpui_main_section','old'),
+            ('__gpui_history_zoom_hours','8'), ('__gpui_main_section','old'),
             ('__ui_main_section','current'), ('__gpui_other','untouched')",
         )
         .await
@@ -751,7 +760,7 @@ mod tests {
                 rows,
                 vec![
                     ("__gpui_other".into(), "untouched".into()),
-                    ("__ui_history_modes".into(), "[2,1,1]".into()),
+                    ("__ui_history_zoom_hours".into(), "8".into()),
                     ("__ui_main_section".into(), "current".into())
                 ]
             );
@@ -773,6 +782,136 @@ mod tests {
         .unwrap();
     }
 
+    pub(super) async fn migrate_through(pool: &SqlitePool, version: i64) {
+        use sqlx::migrate::{Migrate, Migration, MigrationType};
+
+        let mut connection = pool.acquire().await.unwrap();
+        connection
+            .ensure_migrations_table("_sqlx_migrations")
+            .await
+            .unwrap();
+        for migration in schema::tracker_migrations()
+            .into_iter()
+            .filter(|m| m.version <= version)
+        {
+            connection
+                .apply(
+                    "_sqlx_migrations",
+                    &Migration::new(
+                        migration.version,
+                        migration.description.into(),
+                        MigrationType::ReversibleUp,
+                        sqlx::SqlStr::from_static(migration.sql),
+                        false,
+                    ),
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn app_category_retirement_migrates_a_v28_profile() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate_through(&pool, schema::WEB_RECORDING_RETIREMENT_VERSION).await;
+        pool.execute(sqlx::raw_sql(r##"
+            INSERT INTO settings(key,value) VALUES
+                ('__app_override::editor.exe','{"category":"office","displayName":"Editor","captureTitle":false,"track":false,"color":"#AA0099"}'),
+                ('__app_override::reader.exe','{"category":"office","enabled":true,"updatedAt":123}'),
+                ('__app_override::broken.exe','invalid JSON'),
+                ('__app_link::helper.exe','editor.exe'),
+                ('__custom_category::office','1'),
+                ('__ui_data_kind','"Category"'),
+                ('__gpui_history_modes','[1,1]'),
+                ('__export_preferences','{"mode":"week","fields":{"csv":["category","app_name","category_color"],"sqlite":["category_id"]}}');
+            INSERT INTO import_batches(id, imported_at, source_name, source_kind, source_fingerprint, exact_session_count, hour_bucket_count)
+            VALUES ('batch', 1, 'input.csv', 'patina-csv', 'batch-fingerprint', 1, 1);
+            INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name, window_title, start_time, end_time, duration, source_category)
+            VALUES ('batch','exact-fingerprint','Editor','editor.exe','Title',1000,3000,2000,'office');
+            INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name, bucket_start_time, duration, source_category)
+            VALUES ('batch','bucket-fingerprint','Editor','editor.exe',3600000,5000,'office');
+            INSERT INTO scheduled_export_config(id, enabled, cadence, local_time_minutes, target_dir, format, selected_fields_json,
+                    plan_generation, schedule_anchor_at_ms, updated_at_ms)
+            VALUES (1, 1, 'daily', 120, 'exports', 'csv', '["category"]', 'schedule', 0, 0);
+            INSERT INTO scheduled_export_runs
+                (run_key, plan_generation, cadence, logical_start_date, logical_end_date,
+                 period_start_ms, period_end_ms, format, selected_fields_json, target_path, staging_path,
+                 phase, status, file_state, attempt_count, row_count, started_at_ms, updated_at_ms)
+            VALUES ('pending', 'schedule', 'daily', '2026-01-01', '2026-01-02', 0, 1,
+                    'csv', '["app_name","category","duration_ms"]', 'pending.csv', 'pending-staging.csv',
+                    'written', 'running', 'present', 1, 3, 0, 0);
+        "##)).await.unwrap();
+        for _ in 0..2 {
+            prepare_pool_schema(&pool, Path::new(":memory:"))
+                .await
+                .unwrap();
+        }
+
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT key,value FROM settings ORDER BY key")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let settings: std::collections::BTreeMap<_, _> = rows.into_iter().collect();
+        assert_eq!(
+            settings["__app_override::editor.exe"],
+            r##"{"displayName":"Editor","captureTitle":false,"track":false,"color":"#AA0099"}"##
+        );
+        assert_eq!(settings["__app_override::broken.exe"], "invalid JSON");
+        assert_eq!(settings["__app_link::helper.exe"], "editor.exe");
+        for key in [
+            "__app_override::reader.exe",
+            "__custom_category::office",
+            "__ui_data_kind",
+            "__gpui_history_modes",
+        ] {
+            assert!(!settings.contains_key(key));
+        }
+        assert_eq!(
+            settings["__export_preferences"],
+            r#"{"mode":"week","fields":{"csv":["app_name"],"sqlite":[]}}"#
+        );
+        let fields: String =
+            sqlx::query_scalar("SELECT selected_fields_json FROM scheduled_export_config")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            fields,
+            r#"["record_type","start_time","end_time","duration_ms","app_name","exe_name","window_title"]"#
+        );
+        let pending: (String, String, Option<i64>) = sqlx::query_as(
+            "SELECT phase,selected_fields_json,row_count FROM scheduled_export_runs WHERE run_key='pending'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            pending,
+            (
+                "claimed".into(),
+                r#"["app_name","duration_ms"]"#.into(),
+                None
+            )
+        );
+        let exact: (String, String, i64) =
+            sqlx::query_as("SELECT fingerprint,window_title,duration FROM import_exact_sessions")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(exact, ("exact-fingerprint".into(), "Title".into(), 2000));
+        let bucket: (String, i64) =
+            sqlx::query_as("SELECT fingerprint,duration FROM import_time_buckets")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(bucket, ("bucket-fingerprint".into(), 5000));
+    }
+
     #[tokio::test]
     async fn retirement_upgrades_pending_exports_and_preserves_archived_data() {
         let pool = SqlitePoolOptions::new()
@@ -780,12 +919,7 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        run_current_migrations(&pool).await.unwrap();
-        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?")
-            .bind(schema::WEB_RECORDING_RETIREMENT_VERSION)
-            .execute(&pool)
-            .await
-            .unwrap();
+        migrate_through(&pool, schema::FOCUS_HISTORY_VERSION).await;
         pool.execute(
             sqlx::raw_sql(
                 "INSERT INTO web_activity_segments
@@ -828,7 +962,7 @@ mod tests {
         assert_eq!(phase, "claimed");
         assert_eq!(
             fields,
-            r#"["record_type","category","start_time","end_time","duration_ms","app_name","exe_name","window_title"]"#
+            r#"["record_type","start_time","end_time","duration_ms","app_name","exe_name","window_title"]"#
         );
         assert_eq!(stage, "pending-staging.csv");
         assert_eq!(row_count, None);
@@ -1083,15 +1217,14 @@ mod tests {
                         100,
                     )
                 );
-                let imported: (String, String, String, i64, i64, i64, String, String) =
-                    sqlx::query_as(
-                        "SELECT app_name, exe_name, window_title, start_time, end_time, duration,
-                            source_category, source_path
+                let imported: (String, String, String, i64, i64, i64, String) = sqlx::query_as(
+                    "SELECT app_name, exe_name, window_title, start_time, end_time, duration,
+                            source_path
                      FROM import_exact_sessions",
-                    )
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
                 assert_eq!(
                     imported,
                     (
@@ -1101,7 +1234,6 @@ mod tests {
                         300,
                         500,
                         200,
-                        "Work".to_string(),
                         "C:\\same.exe".to_string(),
                     )
                 );

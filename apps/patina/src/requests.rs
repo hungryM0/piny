@@ -3,7 +3,7 @@ mod settings;
 use crate::{login::LoginEntry, tray::Tray};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use patina_activity::{
-    ActivityError, ActivityQueries, Classification, Preferences, RecordingControl,
+    ActivityError, ActivityQueries, AppManagement, Preferences, RecordingControl,
     StorageOperations, StorageRequest,
 };
 use patina_desktop_protocol::{Reply, RequestError, WindowRequest};
@@ -40,7 +40,7 @@ impl BackgroundQueries {
 
 pub(super) struct DesktopRequests {
     pub queries: BackgroundQueries,
-    pub classification: Classification,
+    pub app_management: AppManagement,
     pub preferences: Preferences,
     pub storage: StorageOperations,
     pub recording: RecordingControl,
@@ -74,7 +74,6 @@ impl Dispatch {
             | WindowRequest::DetailZoom(_)
             | WindowRequest::SaveMini(_)
             | WindowRequest::HistoryZoom(_)
-            | WindowRequest::HistoryModes(_)
             | WindowRequest::RepairLogin
             | WindowRequest::SavePreferences(..) => Self::Serial,
             WindowRequest::OpenExternal(_)
@@ -174,31 +173,28 @@ impl DesktopRequests {
                 prefs.save_mini(&mini).await?;
                 Reply::Done
             }
-            WindowRequest::HistoryModes(modes) => {
-                Reply::HistoryModes(prefs.history_modes(modes).await?)
-            }
             WindowRequest::HistoryZoom(hours) => Reply::Zoom(prefs.history_zoom(hours).await?),
             WindowRequest::HistoryMinimum(detail, seconds) => {
                 prefs.set_history_minimum(detail, seconds).await?;
                 Reply::Done
             }
             WindowRequest::Rules => Reply::Rules(
-                self.classification
-                    .load_classification_rules()
+                self.app_management
+                    .load_app_rules()
                     .await
                     .map_err(activity_error)?,
             ),
 
-            WindowRequest::SaveRules(apps, links, categories) => {
-                self.classification
-                    .save_classification_rules(apps, links, categories)
+            WindowRequest::SaveRules(apps, links) => {
+                self.app_management
+                    .save_app_rules(apps, links)
                     .await
                     .map_err(activity_error)?;
                 Reply::Done
             }
             WindowRequest::DeleteApplication(exe, confirmed) => {
                 let impact = self
-                    .classification
+                    .app_management
                     .delete_application(exe, confirmed)
                     .await
                     .map_err(activity_error)?;
@@ -245,9 +241,9 @@ impl DesktopRequests {
                 self.tray.behavior.set(desired);
                 Reply::Done
             }
-            WindowRequest::Trends(range, kind) => Reply::Trends(
+            WindowRequest::Trends(range) => Reply::Trends(
                 self.queries
-                    .read(|queries| async move { queries.trends(range, kind, locale).await })
+                    .read(|queries| async move { queries.trends(range, locale).await })
                     .await?,
             ),
             WindowRequest::History { day, app, titles } => {
@@ -286,7 +282,7 @@ impl DesktopRequests {
                     .await?,
             ),
             WindowRequest::Edit(key, edit) => {
-                self.classification
+                self.app_management
                     .edit_app(key, edit)
                     .await
                     .map_err(activity_error)?;

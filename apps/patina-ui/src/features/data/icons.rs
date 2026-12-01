@@ -1,4 +1,4 @@
-use super::{DataPage, HashMap, SeriesKind, Trends};
+use super::{DataPage, HashMap, Trends};
 pub(super) use crate::features::source_icon::cache::SourceIcon;
 use gpui_kit::{Context, Task};
 use patina_activity_model::Series;
@@ -19,34 +19,21 @@ impl IconCache {
         self.apps
             .retain(|key, icon| budget.admit(key, icon.as_ref()));
     }
-    pub(super) fn ready(&self, kind: SeriesKind, trend: &Trends) -> bool {
-        trend.series.iter().all(|s| {
-            s.key == "activity:anonymous"
-                || match kind {
-                    SeriesKind::Category => true,
-                    SeriesKind::App => self.apps.contains_key(&s.key),
-                }
-        })
+    pub(super) fn ready(&self, trend: &Trends) -> bool {
+        trend
+            .series
+            .iter()
+            .all(|s| s.key == "activity:anonymous" || self.apps.contains_key(&s.key))
     }
 
-    pub(super) fn get(&self, kind: SeriesKind, s: &Series) -> Option<SourceIcon> {
-        match kind {
-            SeriesKind::Category => None,
-            SeriesKind::App => self.apps.get(&s.key)?.clone(),
-        }
+    pub(super) fn get(&self, s: &Series) -> Option<SourceIcon> {
+        self.apps.get(&s.key)?.clone()
     }
 
-    pub(super) fn retain_sources<'a>(
-        &mut self,
-        trends: impl Iterator<Item = (SeriesKind, &'a Trends)>,
-    ) {
-        let mut apps = std::collections::HashSet::new();
-        for (kind, trend) in trends {
-            match kind {
-                SeriesKind::App => apps.extend(trend.series.iter().map(|s| s.key.as_str())),
-                SeriesKind::Category => {}
-            }
-        }
+    pub(super) fn retain_sources<'a>(&mut self, trends: impl Iterator<Item = &'a Trends>) {
+        let apps: std::collections::HashSet<_> = trends
+            .flat_map(|trend| trend.series.iter().map(|s| s.key.as_str()))
+            .collect();
         self.apps.retain(|key, _| apps.contains(key.as_str()));
     }
 }
@@ -54,7 +41,6 @@ impl IconCache {
 impl DataPage {
     pub(super) fn visible_series<'a>(
         &self,
-        kind: SeriesKind,
         data: &'a Trends,
         cx: &Context<Self>,
     ) -> Vec<&'a Series> {
@@ -68,16 +54,7 @@ impl DataPage {
             .ceil() as usize
             + 2;
         let start = (-f32::from(scroll.offset().y) / 44.) as usize;
-        let search = self.searches[kind as usize]
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        let chosen = if kind == self.data_kind {
-            &self.selected
-        } else {
-            &self.selections[kind as usize]
-        };
+        let search = self.search.read(cx).value().trim().to_lowercase();
         let mut items: Vec<_> = data
             .series
             .iter()
@@ -89,7 +66,11 @@ impl DataPage {
             .skip(start.saturating_sub(1))
             .take(count)
             .collect();
-        items.extend(data.series.iter().filter(|s| chosen.contains(&s.key)));
+        items.extend(
+            data.series
+                .iter()
+                .filter(|s| self.selected.contains(&s.key)),
+        );
         if let Some(first) = data.series.first() {
             items.push(first);
         }
@@ -98,11 +79,10 @@ impl DataPage {
 
     pub(super) fn prepare_icons(
         &mut self,
-        kind: SeriesKind,
         trend: &Trends,
         cx: &mut Context<Self>,
     ) -> Option<Task<()>> {
-        if self.cache.icons.ready(kind, trend) {
+        if self.cache.icons.ready(trend) {
             return None;
         }
         let executor = cx.background_executor().clone();
@@ -119,7 +99,7 @@ impl DataPage {
         let read = crate::features::source_icon::cache::read_apps(
             self.client.clone(),
             keys,
-            self.visible_series(kind, trend, cx)
+            self.visible_series(trend, cx)
                 .iter()
                 .map(|s| s.key.to_lowercase())
                 .collect(),

@@ -151,7 +151,7 @@ impl Driver {
             marker,
         )?;
         self.event("ready",json!({"round":round,"label":label,"marker":marker,"clickMs":started.duration_since(self.start).as_secs_f64()*1000.,"headerMs":page.map(|_| title_ms),"contentMs":started.elapsed().as_secs_f64()*1000.}))?;
-        if self.capture_icons && matches!(label, "Classification" | "Details") {
+        if self.capture_icons && matches!(label, "App Management" | "Details") {
             let item = "Bench 00";
             let bounds = unsafe {
                 let root = self.ui.ElementFromHandle(self.hwnd)?;
@@ -211,7 +211,7 @@ impl Driver {
             ("Data", "Overview", false, true),
             ("Overview", &format!("overview-trend-{today}"), true, false),
             ("Details", &format!("selection-trend-{today}"), true, false),
-            ("Classification", "Edit app name", false, true),
+            ("App Management", "Edit app name", false, true),
             ("Settings", "+ Activity hold time", false, true),
             ("About", "Not checked", false, true),
             ("Today", rank_marker, false, true),
@@ -429,7 +429,7 @@ fn foreground_pages() -> Result<(), Error> {
             "Today",
             "History",
             "Data",
-            "Classification",
+            "App Management",
             "Settings",
             "About",
         ] {
@@ -549,8 +549,13 @@ fn foreground_pages() -> Result<(), Error> {
         Ok(())
     };
     if mode == "soak-window" || combined {
-        d.visit(0, "Classification", "Apps", false, Some("Classification"))?;
-        d.visit(0, "Apps", "Edit app name", false, None)?;
+        d.visit(
+            0,
+            "App Management",
+            "Edit app name",
+            false,
+            Some("App Management"),
+        )?;
         if combined {
             wait("initial fixture recording", || recording(&mut conn).ok())?;
         }

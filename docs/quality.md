@@ -55,7 +55,7 @@ Windows 登录自启的日常回归用自动化测试验证启动项迁移、系
 按被测行为放置测试：
 
 - 纯计算、状态转换和控件模型的单元测试留在所属生产模块。
-- [活动契约](../crates/activity/tests/contracts.rs) 在临时 SQLite 库上验证查询、分类、设置及存储操作。涉及实时采样、关窗续录或退出封口时使用真实进程生命周期用例。[窗口与进程](../apps/patina/tests/lifecycle.rs)
+- [活动契约](../crates/activity/tests/contracts.rs) 在临时 SQLite 库上验证查询、应用管理、设置及存储操作。涉及实时采样、关窗续录或退出封口时使用真实进程生命周期用例。[窗口与进程](../apps/patina/tests/lifecycle.rs)
 - QuietPro 无头控件交互放在 `crates/quietpro/tests/headless.rs`，启用 `test-support` 后运行；复用生产控件，断言指针、键盘、禁用状态与回调行为。
 - 页面窗口交互放在 `apps/patina/tests/pages/`，由 `pages.rs` 注册；Today 交互由 `today.rs` 注册，QuietPro 控件交互放在 `crates/quietpro/tests/`。布局用例直接进入对应页面或弹窗，不以导入、备份等无关长流程作为前置步骤。
 - 专用会话资源采样与基线对照保留具名 ignored 用例；普通页面布局修改不自动触发资源长测。跨 target 复用的环境与 fixture 放在 `crates/test-support/`，页面私有断言留在页面测试模块。

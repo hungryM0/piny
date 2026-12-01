@@ -1,8 +1,7 @@
 pub mod anonymous_activity;
 pub mod app_links;
+pub mod app_rule_settings;
 pub mod app_settings;
-pub mod category_management;
-pub mod classification_settings;
 #[allow(
     unused_imports,
     reason = "cache maintenance is used by catalog maintenance"

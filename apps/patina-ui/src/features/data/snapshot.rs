@@ -4,14 +4,10 @@ use super::{
 };
 use chrono::{Local, NaiveDate};
 use gpui_kit::{App, Context};
-use patina_activity_model::{Locale, SeriesKind, Trends};
+use patina_activity_model::{Locale, Trends};
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Query {
-    range: Option<(i64, i64)>,
-    kind: SeriesKind,
-}
+type Query = Option<(i64, i64)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct PanelRequest {
@@ -109,14 +105,10 @@ impl DataPage {
 
     fn panel_request(&self, today: NaiveDate) -> PanelRequest {
         let detailed = self.client.navigation.get().data_detailed;
-        let (target, kind, year) = if detailed {
-            (
-                RangeTarget::Destination,
-                self.client.navigation.get().data_kind,
-                self.trend_heat_year,
-            )
+        let (target, year) = if detailed {
+            (RangeTarget::Destination, self.trend_heat_year)
         } else {
-            (RangeTarget::Overview, SeriesKind::App, self.overview_year)
+            (RangeTarget::Overview, self.overview_year)
         };
         let selection = self.ranges[target as usize].selection;
         let range = selection
@@ -127,11 +119,8 @@ impl DataPage {
             detailed,
             selection,
             year,
-            trend: Query { range, kind },
-            heat: Query {
-                range: noon(start).zip(noon(end.min(today))),
-                kind,
-            },
+            trend: range,
+            heat: noon(start).zip(noon(end.min(today))),
         }
     }
 
@@ -157,7 +146,7 @@ impl DataPage {
         let trend = self.cache.get(request.trend);
         let heat = self.cache.get(request.heat);
         if let (Some(trend), Some(heat)) = (&trend, &heat)
-            && (!request.detailed || self.cache.icons.ready(request.trend.kind, trend))
+            && (!request.detailed || self.cache.icons.ready(trend))
         {
             self.present_frame(request, trend.clone(), heat.clone(), cx);
             if !refresh {
@@ -166,7 +155,7 @@ impl DataPage {
         }
         let client = self.client.clone();
         let fetch = |key: Query, cached: Option<Rc<Trends>>| {
-            let read = (refresh || cached.is_none()).then(|| client.trends(key.range, key.kind));
+            let read = (refresh || cached.is_none()).then(|| client.trends(key));
             async move {
                 match read {
                     Some(read) => read.await.map(Rc::new),
@@ -186,9 +175,8 @@ impl DataPage {
                         None => trend.clone(),
                     };
                     if request.detailed
-                        && let Ok(Some(read)) = view.update(cx, |this, cx| {
-                            this.prepare_icons(request.trend.kind, &trend, cx)
-                        })
+                        && let Ok(Some(read)) =
+                            view.update(cx, |this, cx| this.prepare_icons(&trend, cx))
                     {
                         read.await;
                     }
@@ -205,9 +193,9 @@ impl DataPage {
                         Ok((trend, heat)) => {
                             this.cache.store(request.trend, trend.clone());
                             this.cache.store(request.heat, heat.clone());
-                            this.cache.icons.retain_sources(
-                                this.cache.entries.iter().map(|(q, t)| (q.kind, t.as_ref())),
-                            );
+                            this.cache
+                                .icons
+                                .retain_sources(this.cache.entries.iter().map(|(_, t)| t.as_ref()));
                             this.present_frame(request, trend, heat, cx);
                         }
                         Err(_) => {
@@ -229,12 +217,6 @@ impl DataPage {
         cx: &mut Context<Self>,
     ) {
         if request.detailed {
-            let kind = request.trend.kind;
-            if self.data_kind != kind {
-                self.selections[self.data_kind as usize] = mem::take(&mut self.selected);
-                self.selected = mem::take(&mut self.selections[kind as usize]);
-                self.data_kind = kind;
-            }
             self.selected
                 .retain(|key| trend.series.iter().any(|s| &s.key == key));
             if self.selected.is_empty()
@@ -256,7 +238,7 @@ impl DataPage {
                     let icon = previous
                         .and_then(|frame| frame.icons.get(&s.key))
                         .cloned()
-                        .unwrap_or_else(|| self.cache.icons.get(request.trend.kind, s));
+                        .unwrap_or_else(|| self.cache.icons.get(s));
                     (s.key.clone(), icon)
                 })
                 .collect()

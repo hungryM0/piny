@@ -31,10 +31,9 @@ impl ActivityQueries {
     pub async fn trends(
         &self,
         range: Option<(i64, i64)>,
-        kind: crate::SeriesKind,
         locale: Locale,
     ) -> Result<crate::Trends, String> {
-        analysis::load(self.pool.clone(), range, kind, locale).await
+        analysis::load(self.pool.clone(), range, locale).await
     }
 
     pub async fn history(

@@ -4,7 +4,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
 use patina_activity_model::{HistoryDay, HistoryRecord, Locale, format_text, text};
 use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, page_title_row};
-use quietpro::{HourlyBar, HourlyChart, HourlySegment, Palette};
+use quietpro::{HourlyBar, HourlyChart, Palette};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -35,13 +35,9 @@ struct HistoryIcon {
 }
 pub(crate) struct History {
     overlay: Option<(Overlay, FocusHandle, Option<FocusHandle>)>,
-    by_category: bool,
-    timeline_categories: bool,
-    modes_ready: bool,
     calendar: Option<calendar::Calendar>,
     date_trigger: calendar::DateTrigger,
     overlay_date_trigger: calendar::DateTrigger,
-    distribution_focus: [FocusHandle; 2],
 
     quick_edit: Option<Entity<crate::features::page_controls::quick_edit::QuickEdit>>,
     client: Rc<Client>,
@@ -116,37 +112,12 @@ impl History {
     fn hourly_chart(&self, day: &HistoryDay, colors: Palette, dark: bool) -> HourlyChart {
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
-        let anonymous = tr("common.anonymousActivity");
         let active = tr("hourlyActivityChart.activeMinutes");
-        let grouped = self.client.navigation.get().hourly_by_category;
         let bars = std::array::from_fn(|hour| {
             let total = day.hours[hour];
-            let mut parts = Vec::new();
-            if grouped && total > 0 {
-                for (name, hours) in &day.category_hours {
-                    if hours[hour] > 0 {
-                        parts.push((name, hours[hour]));
-                    }
-                }
-                parts.sort_by_key(|(_, ms)| *ms);
-            }
             HourlyBar {
                 label: format!("{hour:02}:00 ･ {active} {}", duration(total)),
                 fraction: total as f32 / HOUR as f32,
-                segments: parts
-                    .into_iter()
-                    .map(|(name, ms)| HourlySegment {
-                        label: name.clone(),
-                        value: duration(ms),
-                        fraction: ms as f32 / total as f32,
-                        color: quietpro::activity_display_color(
-                            self.source_color(day, name, true),
-                            colors.panel,
-                            dark,
-                        ),
-                        dotted: name == &anonymous,
-                    })
-                    .collect(),
             }
         });
         HourlyChart {
@@ -162,17 +133,8 @@ impl History {
         }
     }
 
-    fn hourly(
-        &self,
-        day: Option<&HistoryDay>,
-        colors: Palette,
-        dark: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        use quietpro::{Icon, IconControl};
+    fn hourly(&self, day: Option<&HistoryDay>, colors: Palette, dark: bool) -> Div {
         let tr = |key| text(self.client.locale.get(), key);
-        let grouped = self.client.navigation.get().hourly_by_category;
-        let view = cx.weak_entity();
         content_card(colors.border, colors.panel)
             .min_h_0()
             .flex_1()
@@ -181,29 +143,7 @@ impl History {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .child(heading(tr("history.dailyHourlyActivity")).flex_1())
-                    .child(
-                        IconControl::new(
-                            "history-hour-mode",
-                            tr(if grouped {
-                                "history.showTotalHourlyActivity"
-                            } else {
-                                "history.showHourlyActivityByCategory"
-                            }),
-                            Icon::Layers,
-                        )
-                        .with_tooltip()
-                        .toggle(
-                            colors,
-                            grouped,
-                            move |grouped, _, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.client.set_hourly_by_category(grouped);
-                                    cx.notify();
-                                });
-                            },
-                        ),
-                    ),
+                    .child(heading(tr("history.dailyHourlyActivity")).flex_1()),
             )
             .child(
                 div()
@@ -259,9 +199,6 @@ impl History {
         let mut this = Self {
             quick_edit: None,
             overlay: None,
-            by_category: false,
-            timeline_categories: false,
-            modes_ready: false,
             calendar: None,
             overlay_date_trigger: calendar::DateTrigger::new(quietpro::ControlSize::Medium, cx),
             date_trigger: calendar::DateTrigger::new(
@@ -272,7 +209,6 @@ impl History {
                 },
                 cx,
             ),
-            distribution_focus: std::array::from_fn(|_| cx.focus_handle()),
             client,
             date,
             target,
@@ -311,7 +247,7 @@ impl History {
         this
     }
     fn open_overlay(&mut self, kind: Overlay, win: &mut Window, cx: &mut Context<Self>) {
-        if kind == Overlay::Zoom && self.timeline_data().is_none() {
+        if kind == Overlay::Zoom && self.data.is_none() {
             return;
         }
         let old = win.focused(cx);
@@ -351,17 +287,6 @@ impl History {
         let titles = self.titles;
         let load_zoom = !self.zoom_loaded;
         self.read = Some(cx.spawn(async move |view, cx| {
-            let modes = client.history_modes(None).await;
-            let _ = view.update(cx, |this, cx| {
-                if let Ok(modes) = modes
-                    && !this.modes_ready
-                    && this.target.is_none()
-                {
-                    this.apply_modes(modes);
-                }
-                this.modes_ready = true;
-                cx.notify();
-            });
             if load_zoom {
                 let saved = client.zoom(app.is_some(), None).await;
                 let _ = view.update(cx, |this, cx| {
@@ -490,7 +415,7 @@ impl History {
             self.offset = None;
         } else if self.restore_day()
             && self.overlay.as_ref().is_some_and(|o| o.0 == Overlay::Zoom)
-            && self.timeline_data().is_some()
+            && self.data.is_some()
         {
             self.prepare_zoom(cx);
         }
@@ -504,12 +429,8 @@ impl History {
     pub(crate) fn ready_to_present(&self) -> bool {
         self.data.is_some() || self.error
     }
-    fn source_color(&self, day: &HistoryDay, key: &str, category: bool) -> u32 {
-        if category {
-            day.colors.get(key).copied().unwrap_or(0x8f98a8)
-        } else {
-            day.app_source_color(key, self.icons.get(key).and_then(|icon| icon.color))
-        }
+    fn source_color(&self, day: &HistoryDay, key: &str) -> u32 {
+        day.app_source_color(key, self.icons.get(key).and_then(|icon| icon.color))
     }
     fn viewport(&self, day: &HistoryDay) -> (i64, i64) {
         let width = ((self.hours * HOUR as f32).round() as i64).min(day.end - day.start);
@@ -531,7 +452,7 @@ impl History {
     }
     fn zoom(&mut self, delta: f32, ratio: f32, cx: &mut Context<Self>) {
         self.records_view.close_details();
-        if let Some(day) = self.timeline_data() {
+        if let Some(day) = self.data.as_ref() {
             let (a, b) = self.viewport(day);
             self.hours = (((self.hours + delta) * 5.).round() / 5.)
                 .clamp(1., (day.end - day.start) as f32 / HOUR as f32);
@@ -555,7 +476,7 @@ impl History {
     }
     fn pan(&mut self, dir: i64, cx: &mut Context<Self>) {
         self.records_view.close_details();
-        if let Some(day) = self.timeline_data() {
+        if let Some(day) = self.data.as_ref() {
             let (a, b) = self.viewport(day);
             self.offset = Some(a + dir * (b - a) / 2);
             cx.notify();
@@ -577,13 +498,13 @@ impl History {
             .map(|day| {
                 let color_for = |key: &str| {
                     quietpro::activity_display_color(
-                        self.source_color(day, key, self.timeline_categories),
+                        self.source_color(day, key),
                         colors.canvas,
                         dark,
                     )
                 };
                 let (start, end) = (day.start, day.end);
-                let overview_records = day.overview(self.timeline_categories);
+                let overview_records = day.overview();
                 let segments = overview_records
                     .iter()
                     .map(|r| {
@@ -593,18 +514,10 @@ impl History {
                             anonymous: r.key == "activity:anonymous",
                             start_fraction: (a - start) as f32 / (end - start) as f32,
                             end_fraction: (b - start) as f32 / (end - start) as f32,
-                            color: color_for(if self.timeline_categories {
-                                &r.category
-                            } else {
-                                &r.key
-                            }),
+                            color: color_for(&r.key),
                             description: format!(
                                 "{} ･ {}–{} ･ {}",
-                                if self.timeline_categories {
-                                    &r.category
-                                } else {
-                                    &r.name
-                                },
+                                r.name,
                                 stamp(a, "%H:%M:%S"),
                                 stamp(b, "%H:%M:%S"),
                                 duration(r.group_duration.min((b - a).max(0))),
@@ -612,31 +525,15 @@ impl History {
                         }
                     })
                     .collect();
-                let legend: Vec<_> = if self.timeline_categories {
-                    day.categories.iter().map(|(key, _)| (key, key)).collect()
-                } else {
-                    day.apps.iter().map(|(key, name, _)| (key, name)).collect()
-                };
-                let legends = legend
+                let legends = day
+                    .apps
                     .iter()
-                    .copied()
-                    .map(|(key, name)| (name.clone(), color_for(key)))
+                    .map(|(key, name, _)| (name.clone(), color_for(key)))
                     .collect();
                 (segments, legends)
             })
             .unwrap_or_default();
-        let mode_label = self.timeline_mode_label();
-        let mut actions = quietpro::icon_actions().child(
-            IconControl::new("timeline-mode", mode_label, Icon::Tags)
-                .disabled(!self.modes_ready)
-                .with_tooltip()
-                .action(
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.cycle_timeline(cx);
-                    }),
-                ),
-        );
+        let mut actions = quietpro::icon_actions();
         for (id, key, icon, kind) in [
             (
                 "zoom",
@@ -700,7 +597,7 @@ impl Render for History {
         let day = self.data.as_ref();
         page = page.child(header);
         {
-            let timeline = self.day_timeline(self.timeline_data(), colors, dark, cx);
+            let timeline = self.day_timeline(self.data.as_ref(), colors, dark, cx);
             let (total, active, peak) = day
                 .map(|day| {
                     let peak = day
@@ -789,7 +686,7 @@ impl Render for History {
                                 .child(summary_row("history.peakHour", peak)),
                         ),
                 );
-            let hourly = self.hourly(self.data.as_deref(), colors, dark, cx);
+            let hourly = self.hourly(self.data.as_deref(), colors, dark);
             let left_col = div()
                 .flex_none()
                 .w(px(((f32::from(crate::windows::main::page_width(
@@ -813,29 +710,7 @@ impl Render for History {
                     div()
                         .flex()
                         .items_center()
-                        .child(heading(tr("history.dayDistribution")).flex_1())
-                        .child({
-                            let view = cx.weak_entity();
-                            quietpro::segmented_with_medium_labels(
-                                ("distribution-mode", tr("data.destinationMode")),
-                                std::array::from_fn::<_, 2, _>(|i| {
-                                    let key =
-                                        ["data.destinationApp", "data.destinationCategory"][i];
-                                    (i, tr(key), None, self.distribution_focus[i].clone())
-                                }),
-                                usize::from(self.by_category),
-                                self.modes_ready,
-                                colors,
-                                quietpro::ControlSize::Medium,
-                                move |mode, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.by_category = mode == 1;
-                                        this.remember_modes(cx);
-                                        cx.notify();
-                                    });
-                                },
-                            )
-                        }),
+                        .child(heading(tr("history.dayDistribution")).flex_1()),
                 );
             let mut rows = div()
                 .id("history-apps")
@@ -850,54 +725,26 @@ impl Render for History {
                 distribution.map_or(0, |d| d.apps.iter().map(|a| a.2).sum::<i64>());
             let distribution_color = |key: &str, background| {
                 quietpro::activity_display_color(
-                    distribution.map_or(0x8f98a8, |d| self.source_color(d, key, self.by_category)),
+                    distribution.map_or(0x8f98a8, |d| self.source_color(d, key)),
                     background,
                     dark,
                 )
             };
-            let items: Vec<_> = if self.by_category {
-                let mut v: Vec<_> = distribution
-                    .into_iter()
-                    .flat_map(|d| &d.categories)
-                    .map(|(n, t)| (n, n, *t))
-                    .collect();
-                v.sort_by_key(|v| std::cmp::Reverse(v.2));
-                v
-            } else {
-                distribution
-                    .into_iter()
-                    .flat_map(|d| d.apps.iter().map(|(k, n, t)| (k, n, *t)))
-                    .collect()
-            };
+            let items = distribution
+                .into_iter()
+                .flat_map(|d| d.apps.iter().map(|(k, n, t)| (k, n, *t)));
             for (key, n, ms) in items {
                 let target = (key.clone(), n.clone());
                 let open = format_text(locale, "destinationDetail.open", &[("name", n.clone())]);
                 let ratio = ms as f32 / distribution_total.max(1) as f32;
-                let mark = if !self.by_category && key == "activity:anonymous" {
+                let mark = if key == "activity:anonymous" {
                     crate::features::page_controls::anonymous::icon(
                         distribution_color(key, colors.panel),
                         n.clone(),
                         quietpro::UNFRAMED_APP_ICON_SIZE,
                     )
                     .into_any_element()
-                } else if self.by_category {
-                    div()
-                        .size(px(quietpro::LEGEND_DOT_SIZE))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(distribution_color(key, colors.panel))
-                        .into_any_element()
                 } else {
-                    quietpro::unframed_app_icon(
-                        SharedString::from(format!("history-icon-{key}")),
-                        n.clone(),
-                        self.icons.get(key).map(|icon| icon.image.clone()),
-                        quietpro::Icon::AppWindow,
-                        colors,
-                    )
-                    .into_any_element()
-                };
-                let mark = if !self.by_category && key != "activity:anonymous" {
                     let view = cx.entity().downgrade();
                     let accessible_target = target.clone();
                     quietpro::unframed_app_icon_button(
@@ -905,7 +752,13 @@ impl Render for History {
                         open,
                         colors,
                     )
-                    .child(mark)
+                    .child(quietpro::unframed_app_icon(
+                        SharedString::from(format!("history-icon-{key}")),
+                        n.clone(),
+                        self.icons.get(key).map(|icon| icon.image.clone()),
+                        quietpro::Icon::AppWindow,
+                        colors,
+                    ))
                     .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.open_detail(accessible_target.clone(), win, cx);
@@ -917,8 +770,6 @@ impl Render for History {
                         }
                     }))
                     .into_any_element()
-                } else {
-                    mark
                 };
                 let quick_key = key.to_owned();
                 let quick_name = n.clone();
@@ -926,7 +777,7 @@ impl Render for History {
                     quietpro::distribution_row(
                         SharedString::from(format!("dist-{key}")),
                         n.clone(),
-                        if !self.by_category && key == "activity:anonymous" {
+                        if key == "activity:anonymous" {
                             crate::features::page_controls::anonymous::name(colors.text)
                                 .into_any_element()
                         } else {
@@ -943,24 +794,21 @@ impl Render for History {
                         mark,
                         colors,
                     )
-                    .when(
-                        !self.by_category && key != "activity:anonymous",
-                        |row| {
-                            row.on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, e: &MouseDownEvent, win, cx| {
-                                    cx.stop_propagation();
-                                    this.open_quick_edit(
-                                        quick_key.clone(),
-                                        quick_name.clone(),
-                                        e.position,
-                                        win,
-                                        cx,
-                                    );
-                                }),
-                            )
-                        },
-                    ),
+                    .when(key != "activity:anonymous", |row| {
+                        row.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, e: &MouseDownEvent, win, cx| {
+                                cx.stop_propagation();
+                                this.open_quick_edit(
+                                    quick_key.clone(),
+                                    quick_name.clone(),
+                                    e.position,
+                                    win,
+                                    cx,
+                                );
+                            }),
+                        )
+                    }),
                 );
             }
             if distribution.is_none() && (self.error) {
@@ -1043,54 +891,5 @@ impl History {
                 false
             }),
         )
-    }
-}
-impl History {
-    fn timeline_data(&self) -> Option<&timeline::DisplayDay> {
-        self.data.as_ref()
-    }
-    fn timeline_mode_label(&self) -> String {
-        let (current, next) = if self.timeline_categories {
-            ("data.destinationCategory", "data.destinationApp")
-        } else {
-            ("data.destinationApp", "data.destinationCategory")
-        };
-        format_text(
-            self.client.locale.get(),
-            "history.timelineModeSwitch",
-            &[
-                ("current", text(self.client.locale.get(), current)),
-                ("next", text(self.client.locale.get(), next)),
-            ],
-        )
-    }
-    fn apply_modes(&mut self, modes: [u8; 2]) {
-        self.by_category = modes[0] == 1;
-        self.timeline_categories = modes[1] == 1;
-    }
-    fn modes(&self) -> [u8; 2] {
-        [
-            u8::from(self.by_category),
-            u8::from(self.timeline_categories),
-        ]
-    }
-    fn remember_modes(&self, cx: &mut Context<Self>) {
-        let write = self.client.history_modes(Some(self.modes()));
-        cx.spawn(async move |_, _| {
-            if let Err(error) = write.await {
-                eprintln!("history modes: {error}");
-            }
-        })
-        .detach();
-    }
-    fn cycle_timeline(&mut self, cx: &mut Context<Self>) {
-        if let Some(day) = self.timeline_data().or(self.data.as_ref()) {
-            self.offset = Some(self.viewport(day).0);
-        }
-        self.drag = None;
-        self.records_view.close_details();
-        self.timeline_categories = !self.timeline_categories;
-        self.remember_modes(cx);
-        cx.notify();
     }
 }

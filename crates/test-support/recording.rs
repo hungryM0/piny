@@ -25,11 +25,8 @@ pub fn seed_profile_on(db: &Path, show_icon: bool, date: chrono::NaiveDate) -> R
         let mut c = pool.acquire().await?;
         for (key,value) in [
             ("language","en-US"), ("tracking_paused","1"), ("start_minimized","1"), ("launch_at_login","0"),
-            ("close_behavior","tray"), ("show_tray_icon",if show_icon {"1"} else {"0"}), ("hourly_activity_chart_mode","total"),
-            ("__classification_manual_confirmation_migration::v1","1"),
-            ("__app_override::studio.exe", r##"{"category":"development","displayName":"Studio"}"##),
-            ("__app_override::writer.exe", r##"{"category":"office"}"##),
-            ("__category_color_override::development","#4790cf"), ("__category_color_override::office","#6f7ae6"),
+            ("close_behavior","tray"), ("show_tray_icon",if show_icon {"1"} else {"0"}),
+            ("__app_override::studio.exe", r##"{"displayName":"Studio"}"##),
         ] {
             sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)").bind(key).bind(value).execute(&mut *c).await?;
         }

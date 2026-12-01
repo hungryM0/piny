@@ -12,22 +12,17 @@ const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
 
 fn rules() -> Reply {
-    Reply::Rules(ClassificationRules {
+    Reply::Rules(AppRules {
         titles_enabled: true,
-        category_default_colors: Default::default(),
-        category_color_overrides: Default::default(),
         apps: vec![AppRule {
             exe: "Editor.EXE".into(),
             name: "Editor".into(),
-            category: "other".into(),
             color: String::new(),
             track: true,
             titles: true,
             original: None,
         }],
         app_links: Default::default(),
-        categories: vec![("other".into(), "Other".into())],
-        category_colors: Default::default(),
     })
 }
 
@@ -37,7 +32,7 @@ fn request(rx: &Receiver<FromWindow>, matches: impl Fn(&WindowRequest) -> bool) 
             FromWindow::Request(id, query) if matches(&query) => Some(id),
             _ => None,
         })
-        .expect("expected classification request")
+        .expect("expected app_management request")
 }
 
 fn icons() -> Reply {
@@ -53,13 +48,9 @@ fn edit_controls_show_their_action_on_hover(cx: &mut TestAppContext) {
     cx.update_window(window, |_, win, cx| win.click("mapping.title", cx))
         .unwrap();
     cx.run_until_parked();
-    let Reply::Rules(mut data) = rules() else {
-        unreachable!()
-    };
-    data.categories.push(("office".into(), "Office".into()));
     client.test_answer(
         request(&requests, |r| matches!(r, WindowRequest::Rules)),
-        Reply::Rules(data),
+        rules(),
     );
     cx.run_until_parked();
     client.test_answer(
@@ -69,28 +60,18 @@ fn edit_controls_show_their_action_on_hover(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let tips = crate::test_support::observe_tooltips(cx);
-    for (scope, button, key) in [
-        ("app:Editor.EXE", "rename", "mapping.editAppName"),
-        (
-            "category-manager-heading",
-            "new-category",
-            "mapping.createCategoryAction",
-        ),
-        ("office", "rename", "mapping.renameCategoryTitle"),
-    ] {
-        cx.update_window(window, |_, win, cx| {
-            if button == "new-category" {
-                win.click("manage-categories", cx);
-            }
-            win.within(scope).hover(button, cx);
-        })
-        .unwrap();
-        crate::test_support::assert_tooltip(
-            cx,
-            &tips,
-            Some(&patina_i18n::text(client.locale.get(), key)),
-        );
-    }
+    cx.update_window(window, |_, win, cx| {
+        win.within("app:Editor.EXE").hover("rename", cx)
+    })
+    .unwrap();
+    crate::test_support::assert_tooltip(
+        cx,
+        &tips,
+        Some(&patina_i18n::text(
+            client.locale.get(),
+            "mapping.editAppName",
+        )),
+    );
 }
 
 #[gpui_kit::test]
@@ -181,7 +162,7 @@ fn app_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
 fn large_catalog_only_builds_visible_cards_and_keeps_a_rename(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
-    struct Catalog(gpui_kit::Entity<Classification>);
+    struct Catalog(gpui_kit::Entity<AppManagement>);
     impl gpui_kit::Render for Catalog {
         fn render(
             &mut self,
@@ -198,8 +179,7 @@ fn large_catalog_only_builds_visible_cards_and_keeps_a_rename(cx: &mut TestAppCo
     }
     let (window, view) = cx.update(|cx| {
         let (win, catalog) = gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-            let page =
-                cx.new(|cx| Classification::new(client.clone(), Default::default(), win, cx));
+            let page = cx.new(|cx| AppManagement::new(client.clone(), Default::default(), win, cx));
             cx.new(|_| Catalog(page))
         })
         .unwrap();
@@ -353,26 +333,26 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     click(cx, "dashboard.title");
     client.test_answer(canceled, icons());
     cx.run_until_parked();
-    assert!(!has(cx, "manage-categories"));
+    assert!(!has(cx, "rule-grid"));
     click(cx, "mapping.title");
     client.test_answer(rules_read(), rules());
     cx.run_until_parked();
     assert!(has(cx, "today-ranking-panel"));
     client.test_answer(icon_read(), icons());
     cx.run_until_parked();
-    assert!(has(cx, "manage-categories"));
+    assert!(has(cx, "app:Editor.EXE"));
     click(cx, "dashboard.title");
     click(cx, "mapping.title");
-    assert!(has(cx, "manage-categories"));
+    assert!(has(cx, "app:Editor.EXE"));
     client.test_reject(rules_read(), RequestError::Busy);
     cx.run_until_parked();
-    assert!(has(cx, "manage-categories") && has(cx, "retry"));
+    assert!(has(cx, "app:Editor.EXE") && has(cx, "retry"));
     click(cx, "retry");
     client.test_answer(rules_read(), rules());
     cx.run_until_parked();
     client.test_answer(icon_read(), icons());
     cx.run_until_parked();
-    assert!(has(cx, "manage-categories") && !has(cx, "retry"));
+    assert!(has(cx, "app:Editor.EXE") && !has(cx, "retry"));
 
     click(cx, "title-policy");
     click(cx, "data.title");

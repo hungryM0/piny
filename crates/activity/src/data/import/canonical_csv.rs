@@ -14,7 +14,6 @@ const REQUIRED_HEADERS: &[&str] = &[
     "exe_name",
     "app_name",
     "title",
-    "category",
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -26,7 +25,6 @@ struct CanonicalCsvRow {
     exe_name: String,
     app_name: String,
     title: String,
-    category: String,
 }
 
 pub fn parse_canonical_csv(bytes: &[u8]) -> Result<ParsedCanonicalCsv, String> {
@@ -133,7 +131,7 @@ pub fn write_canonical_csv_atomic(
 
 fn validate_headers(headers: &csv::StringRecord) -> Result<(), String> {
     let actual = headers.iter().map(str::trim).collect::<Vec<_>>();
-    if actual == REQUIRED_HEADERS {
+    if actual == REQUIRED_HEADERS || actual.split_last() == Some((&"category", REQUIRED_HEADERS)) {
         return Ok(());
     }
     Err(format!(
@@ -196,7 +194,6 @@ fn validate_row(line: usize, row: CanonicalCsvRow) -> Result<CanonicalImportReco
         exe_name,
         app_name: optional_unprotected_text(&row.app_name),
         title: optional_unprotected_text(&row.title),
-        category: optional_unprotected_text(&row.category),
     })
 }
 
@@ -214,7 +211,6 @@ fn to_csv_row(record: &CanonicalImportRecord) -> Result<CanonicalCsvRow, String>
         exe_name: protect_spreadsheet_text(&record.exe_name),
         app_name: protect_optional_text(record.app_name.as_deref()),
         title: protect_optional_text(record.title.as_deref()),
-        category: protect_optional_text(record.category.as_deref()),
     })
 }
 
@@ -339,7 +335,6 @@ mod tests {
             exe_name: "code.exe".to_string(),
             app_name: Some("Visual Studio Code".to_string()),
             title: Some("  =SUM(A1:A2)".to_string()),
-            category: Some("开发".to_string()),
         }
     }
 
@@ -355,7 +350,7 @@ mod tests {
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         assert_eq!(
             text.lines().next(),
-            Some("record_type,start_time,end_time,duration_ms,exe_name,app_name,title,category")
+            Some("record_type,start_time,end_time,duration_ms,exe_name,app_name,title")
         );
         assert!(!text.contains("patina_version"));
         assert!(!text.lines().next().unwrap().contains("path"));
@@ -399,7 +394,7 @@ mod tests {
         let text = "record_type,start_time,end_time,duration_ms,exe_name,app_name,title,path,category,source\nhour_bucket,2026-01-01T00:00:00Z,,60000,code.exe,,,,,";
         let error = parse_canonical_csv(text.as_bytes()).unwrap_err();
         assert!(error.contains("invalid Patina CSV columns"));
-        assert!(error.contains("title,category"));
+        assert!(error.contains("app_name,title"));
     }
 
     #[test]

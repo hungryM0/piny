@@ -1,7 +1,6 @@
 use super::common::{
-    current_time_ms, load_export_classification, load_rows, replace_output_file,
-    resolve_export_fields, sanitize_csv_text_for_excel, unique_temp_path, ExportRow,
-    ExportTimeFilter, ExportValue,
+    current_time_ms, load_export_locale, load_rows, replace_output_file, resolve_export_fields,
+    sanitize_csv_text_for_excel, unique_temp_path, ExportRow, ExportTimeFilter, ExportValue,
 };
 use sqlx::{Pool, Sqlite};
 use std::io::Write;
@@ -14,7 +13,7 @@ pub async fn export_to_csv(
     selected_fields: Option<&[String]>,
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
-    let classification = load_export_classification(pool).await?;
+    let locale = load_export_locale(pool).await?;
     let filter = ExportTimeFilter {
         start_time,
         end_time,
@@ -38,15 +37,11 @@ pub async fn export_to_csv(
 
         for row in rows.iter() {
             let anonymous = matches!(row, ExportRow::Anonymous(_));
-            let record = fields
-                .iter()
-                .map(|field| match row.value(field, &classification) {
-                    Some(ExportValue::Text(value) | ExportValue::Label(value)) => {
-                        sanitize_csv_text_for_excel(&value)
-                    }
-                    Some(value) => value.into_text(!anonymous),
-                    None => String::new(),
-                });
+            let record = fields.iter().map(|field| match row.value(field, locale) {
+                Some(ExportValue::Text(value)) => sanitize_csv_text_for_excel(&value),
+                Some(value) => value.into_text(!anonymous),
+                None => String::new(),
+            });
             writer.write_record(record).map_err(|error| {
                 if anonymous {
                     format!("failed to write anonymous csv row: {error}")

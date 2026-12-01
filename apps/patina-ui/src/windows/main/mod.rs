@@ -1,6 +1,6 @@
 use crate::features::{
     about::About,
-    classification::{Classification, ClassificationCache},
+    app_management::{AppManagement, AppManagementCache},
     data::{DataCache, DataPage, OpenHistoryDay},
     history::{History, HistoryCache},
     page_controls::logo,
@@ -27,7 +27,7 @@ enum Page {
     Opening(Section),
     About(Entity<About>),
     Settings(Entity<Settings>),
-    Classification(Entity<crate::features::classification::Classification>),
+    AppManagement(Entity<crate::features::app_management::AppManagement>),
     Today(Entity<Today>),
     History(Entity<History>),
     Data(Entity<crate::features::data::DataPage>),
@@ -36,7 +36,7 @@ impl Page {
     fn section(&self) -> Section {
         match self {
             Self::Opening(section) => *section,
-            Self::Classification(_) => Section::Classification,
+            Self::AppManagement(_) => Section::AppManagement,
             Self::Settings(_) => Section::Settings,
             Self::About(_) => Section::About,
             Self::Today(_) => Section::Today,
@@ -70,7 +70,7 @@ pub(crate) struct MainWindow {
     today_snapshot: Option<TodaySnapshot>,
     history_cache: HistoryCache,
     data_cache: DataCache,
-    classification_cache: ClassificationCache,
+    app_management_cache: AppManagementCache,
     pressed_settings_read: Option<PreferencesRead>,
     opening_page: Option<(Page, Subscription)>,
     client: Rc<crate::client::Client>,
@@ -88,7 +88,7 @@ impl MainWindow {
     }
     fn dirty(&self, cx: &App) -> bool {
         match &self.page {
-            Page::Classification(v) => v.read(cx).dirty(cx),
+            Page::AppManagement(v) => v.read(cx).dirty(cx),
             Page::Settings(v) => v.read(cx).dirty(),
             _ => false,
         }
@@ -148,8 +148,8 @@ impl MainWindow {
         if let Page::Data(view) = &self.page {
             self.data_cache = view.update(cx, |data, _| data.take_cache());
         }
-        if let Page::Classification(view) = &self.page {
-            self.classification_cache = view.update(cx, |v, _| v.take_cache());
+        if let Page::AppManagement(view) = &self.page {
+            self.app_management_cache = view.update(cx, |v, _| v.take_cache());
         }
     }
     fn cancel_opening_page(&mut self, cx: &mut Context<Self>) {
@@ -157,8 +157,8 @@ impl MainWindow {
             match page {
                 Page::History(view) => self.history_cache = view.update(cx, |v, _| v.take_cache()),
                 Page::Data(view) => self.data_cache = view.update(cx, |v, _| v.take_cache()),
-                Page::Classification(view) => {
-                    self.classification_cache = view.update(cx, |v, _| v.take_cache())
+                Page::AppManagement(view) => {
+                    self.app_management_cache = view.update(cx, |v, _| v.take_cache())
                 }
                 _ => {}
             }
@@ -216,7 +216,7 @@ impl MainWindow {
                 }));
             self.page_subscription = Some(cx.subscribe_in(view, win, Self::page_saved));
         }
-        if let Page::Classification(view) = &page {
+        if let Page::AppManagement(view) = &page {
             self.edit_observer = Some(cx.observe(view, |this, view, cx| {
                 this.update_edit_toast(view.read(cx).has_unsaved_changes(cx), cx);
             }));
@@ -273,20 +273,20 @@ impl MainWindow {
                 let view = cx.new(|cx| Settings::new(self.client.clone(), read, win, cx));
                 self.open_when_ready(view, Settings::ready_to_present, Page::Settings, win, cx);
             }
-            Section::Classification => {
+            Section::AppManagement => {
                 self.cancel_opening_page(cx);
                 let view = cx.new(|cx| {
-                    Classification::new(
+                    AppManagement::new(
                         self.client.clone(),
-                        std::mem::take(&mut self.classification_cache),
+                        std::mem::take(&mut self.app_management_cache),
                         win,
                         cx,
                     )
                 });
                 self.open_when_ready(
                     view,
-                    Classification::ready_to_present,
-                    Page::Classification,
+                    AppManagement::ready_to_present,
+                    Page::AppManagement,
                     win,
                     cx,
                 );
@@ -326,7 +326,7 @@ impl MainWindow {
             Page::Data(v) => v.update(cx, |v, cx| v.refresh(cx)),
             Page::About(_) => (),
             Page::Settings(_) => (),
-            Page::Classification(_) => (),
+            Page::AppManagement(_) => (),
         }
     }
     #[cfg(all(test, feature = "test-support"))]
@@ -376,7 +376,7 @@ impl MainWindow {
                 history_cache: HistoryCache::default(),
                 data_cache: DataCache::default(),
                 opening_page: None,
-                classification_cache: Default::default(),
+                app_management_cache: Default::default(),
                 pressed_settings_read: None,
                 pending: None,
                 page_subscription: None,
@@ -498,7 +498,7 @@ impl Render for MainWindow {
                     (Section::Today, "dashboard.title", Icon::Monitor),
                     (Section::History, "history.title", Icon::Clock),
                     (Section::Data, "data.title", Icon::ChartSpline),
-                    (Section::Classification, "mapping.title", Icon::Sparkles),
+                    (Section::AppManagement, "mapping.title", Icon::AppWindow),
                     (Section::Settings, "settings.title", Icon::Settings2),
                     (Section::About, "about.title", Icon::Info),
                 ]
@@ -586,7 +586,7 @@ impl Render for MainWindow {
                         Page::Data(v) => v.clone().into_any_element(),
                         Page::About(v) => v.clone().into_any_element(),
                         Page::Settings(v) => v.clone().into_any_element(),
-                        Page::Classification(v) => v.clone().into_any_element(),
+                        Page::AppManagement(v) => v.clone().into_any_element(),
                     })),
             );
         if let Some(prompt) = &self.pending {
@@ -601,7 +601,7 @@ impl Render for MainWindow {
                     quietpro::text_button("save-before-switch", label("common.save"), colors, true)
                         .on_click(cx.listener(|t, _, _, cx| match &t.page {
                             Page::Settings(v) => v.update(cx, |v, cx| v.save(cx)),
-                            Page::Classification(v) => v.update(cx, |v, cx| v.save(cx)),
+                            Page::AppManagement(v) => v.update(cx, |v, cx| v.save(cx)),
                             _ => (),
                         })),
                 );

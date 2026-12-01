@@ -56,10 +56,10 @@ pub(super) fn visit_catalog(d: &mut Driver) -> Result<(), Error> {
             d.visit(0, "Today", "View details for Studio", false, Some("Today"))?;
             d.visit(
                 0,
-                "Classification",
+                "App Management",
                 "Search apps",
                 false,
-                Some("Classification"),
+                Some("App Management"),
             )?;
         }
         let edit = d.ready(UIA_NamePropertyId, "Search apps")?;
@@ -70,7 +70,7 @@ pub(super) fn visit_catalog(d: &mut Driver) -> Result<(), Error> {
             unsafe {
                 value.SetValue(&query.as_str().into())?;
             }
-            d.ready(UIA_NamePropertyId, &format!("Category ･ {query}0"))?;
+            d.ready(UIA_NamePropertyId, &format!("{query}0"))?;
         }
         d.event(
             "catalog-group",

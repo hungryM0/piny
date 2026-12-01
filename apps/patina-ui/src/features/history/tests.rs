@@ -18,8 +18,6 @@ fn day(start: i64) -> HistoryDay {
         colors: Default::default(),
         custom_colors: Default::default(),
         hours: [0; 24],
-        category_hours: Default::default(),
-        categories: vec![],
     }
 }
 
@@ -34,9 +32,6 @@ fn wait_for_day(
         for msg in requests.try_iter() {
             if let FromWindow::Request(id, request) = msg {
                 match *request {
-                    WindowRequest::HistoryModes(None) => {
-                        client.test_answer(id, Reply::HistoryModes([0; 2]))
-                    }
                     WindowRequest::HistoryZoom(None) | WindowRequest::DetailZoom(None) => {
                         client.test_answer(id, Reply::Zoom(4.))
                     }
@@ -165,7 +160,6 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
             assert_eq!(win.try_find("open-history-editor.exe").is_some(), editor);
             [
                 "history-overview",
-                "timeline-mode",
                 "history.activeSpan",
                 "history-hourly-chart",
                 "history-apps",
@@ -180,9 +174,6 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
             for message in requests.try_iter() {
                 if let FromWindow::Request(id, request) = message {
                     match *request {
-                        WindowRequest::HistoryModes(None) => {
-                            client.test_answer(id, Reply::HistoryModes([0; 2]))
-                        }
                         WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
                         WindowRequest::History { day, app: None, .. } => return (id, day),
                         WindowRequest::History { .. } => panic!("unexpected history source"),
@@ -275,6 +266,8 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     click(cx, "next-date");
     assert_eq!(layout(cx, true), ready);
     assert_eq!(caption(cx), today_caption);
+    let (_, restored_date) = next_read(cx);
+    assert!(restored_date > yesterday);
 
     click(cx, "dashboard.title");
     click(cx, "history.title");

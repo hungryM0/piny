@@ -85,13 +85,7 @@ impl DataPage {
 
     fn trend_heat_header(&self, c: Palette, cx: &mut Context<Self>) -> Div {
         let locale = self.client.locale.get();
-        let title = text(
-            locale,
-            match self.data_kind {
-                SeriesKind::App => "data.appHeatmap",
-                SeriesKind::Category => "data.categoryHeatmap",
-            },
-        );
+        let title = text(locale, "data.appHeatmap");
         let current_year = Local::now().year();
         let frame = self.frame.as_ref().unwrap();
         let earliest_year = frame
@@ -258,39 +252,22 @@ impl DataPage {
     }
 
     fn series_color(&self, s: &Series, c: Palette, win: &Window) -> Rgba {
-        let icon = if self.data_kind == SeriesKind::Category {
-            None
-        } else {
-            self.icon(&s.key)
-                .and_then(|i| i.raster())
-                .and_then(|r| r.color)
-        };
+        let icon = self
+            .icon(&s.key)
+            .and_then(|i| i.raster())
+            .and_then(|r| r.color);
         quietpro::activity_display_color(s.source_color(icon), c.panel, self.client.dark(win))
     }
 
     fn series_icon(&self, s: &Series, c: Palette, win: &Window) -> AnyElement {
         let size = quietpro::UNFRAMED_APP_ICON_SIZE;
-        if self.data_kind != SeriesKind::Category && s.key == "activity:anonymous" {
+        if s.key == "activity:anonymous" {
             crate::features::page_controls::anonymous::icon(
                 self.series_color(s, c, win),
                 s.name.clone(),
                 size,
             )
             .into_any_element()
-        } else if self.data_kind == SeriesKind::Category {
-            div()
-                .size(px(size))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .size(px(quietpro::LEGEND_DOT_SIZE))
-                        .rounded_full()
-                        .bg(self.series_color(s, c, win)),
-                )
-                .into_any_element()
         } else {
             quietpro::unframed_app_icon(
                 SharedString::from(format!("trend-icon-{}", s.key)),
@@ -315,7 +292,6 @@ impl DataPage {
         let frame = self.frame.as_ref().expect("displayed detail frame");
         let s = &frame.trend.series[index];
         let locale = self.client.locale.get();
-        let category = self.data_kind == SeriesKind::Category;
         let all = frame.total;
         let key = s.key.clone();
         let target = (s.key.clone(), s.name.clone());
@@ -328,7 +304,7 @@ impl DataPage {
         );
         let view = cx.weak_entity();
         let a11y_target = target.clone();
-        let openable = !category && s.key != "activity:anonymous";
+        let openable = s.key != "activity:anonymous";
         let icon = self.series_icon(s, c, win);
         let mark = if openable {
             quietpro::unframed_app_icon_button(
@@ -380,7 +356,7 @@ impl DataPage {
         })
         .child(mark)
         .child(div().flex_1().min_w_0().text_color(c.text).child(
-            if !category && s.key == "activity:anonymous" {
+            if s.key == "activity:anonymous" {
                 crate::features::page_controls::anonymous::name(c.text).into_any_element()
             } else {
                 label(s.name.clone())
@@ -422,7 +398,6 @@ impl DataPage {
 
     pub(super) fn trend_panel(
         &mut self,
-        modes: impl IntoElement,
         c: Palette,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -437,18 +412,9 @@ impl DataPage {
             .bounds(Local::now().date_naive())
             .and_then(|(_, end)| noon(end))
             .unwrap_or_else(|| Local::now().timestamp_millis());
-        let category = self.data_kind == SeriesKind::Category;
-        let title = tr(if category {
-            "data.categoryTrend"
-        } else {
-            "data.appTrend"
-        });
-        let search_name = tr(if category {
-            "data.categorySearchPlaceholder"
-        } else {
-            "data.appSearchPlaceholder"
-        });
-        let search = &self.searches[self.data_kind as usize];
+        let title = tr("data.appTrend");
+        let search_name = tr("data.appSearchPlaceholder");
+        let search = &self.search;
         search.update(cx, |f, cx| {
             f.set_placeholder(search_name.clone(), win, cx);
             f.set_accessibility(
@@ -536,11 +502,10 @@ impl DataPage {
                 .w_full(),
             );
         } else {
-            let key = match (category, query.is_empty()) {
-                (true, true) => "data.categoryTrendEmpty",
-                (true, false) => "data.categoryTrendNoMatch",
-                (_, true) => "data.appTrendEmpty",
-                _ => "data.appTrendNoMatch",
+            let key = if query.is_empty() {
+                "data.appTrendEmpty"
+            } else {
+                "data.appTrendNoMatch"
             };
             list = list.child(
                 label(tr(key))
@@ -566,16 +531,12 @@ impl DataPage {
             ))
             .child(list)
             .child(
-                label(tr(if category {
-                    "data.categoryInteractionHint"
-                } else {
-                    "data.interactionHint"
-                }))
-                .w_full()
-                .text_right()
-                .text_size(px(12.))
-                .text_color(c.secondary)
-                .truncate(),
+                label(tr("data.interactionHint"))
+                    .w_full()
+                    .text_right()
+                    .text_size(px(12.))
+                    .text_color(c.secondary)
+                    .truncate(),
             );
         let monthly = frame.request.selection.monthly(Local::now().date_naive());
         let periods = if monthly {
@@ -666,7 +627,6 @@ impl DataPage {
                     .items_center()
                     .gap(px(8.))
                     .child(heading(title))
-                    .child(modes)
                     .child(status)
                     .child(div().ml_auto().flex().flex_none().child(self.range_control(
                         RangeTarget::Destination,

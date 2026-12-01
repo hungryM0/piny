@@ -1,4 +1,4 @@
-use super::{Classification, ClassificationRules, Client, SourceIcon};
+use super::{AppManagement, AppRules, Client, SourceIcon};
 use crate::features::source_icon::cache::read_apps;
 use chrono::{Local, NaiveDate};
 use gpui_kit::{App, Context};
@@ -17,9 +17,9 @@ pub(super) type CardIcons = BTreeMap<String, Option<SourceIcon>>;
 mod tests;
 
 #[derive(Default)]
-pub(crate) struct ClassificationCache {
+pub(crate) struct AppManagementCache {
     version: Option<(NaiveDate, Locale, u64)>,
-    rules: Option<Rc<ClassificationRules>>,
+    rules: Option<Rc<AppRules>>,
     apps: Rc<CardIcons>,
     apps_verified: bool,
 }
@@ -32,7 +32,7 @@ fn version(client: &Client) -> (NaiveDate, Locale, u64) {
     )
 }
 
-impl ClassificationCache {
+impl AppManagementCache {
     pub(super) fn for_client(self, client: &Client) -> Self {
         if self.version == Some(version(client)) {
             self
@@ -42,12 +42,12 @@ impl ClassificationCache {
     }
 }
 
-impl Classification {
+impl AppManagement {
     pub(crate) fn ready_to_present(&self) -> bool {
         self.rules.is_some() || self.error
     }
 
-    pub(crate) fn take_cache(&mut self) -> ClassificationCache {
+    pub(crate) fn take_cache(&mut self) -> AppManagementCache {
         let mut cache = mem::take(&mut self.cache);
         let mut budget = crate::features::source_icon::cache::RetainedIcons::default();
 
@@ -78,7 +78,7 @@ impl Classification {
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let stamp = version(&self.client);
-        let read = self.client.load_classification_rules();
+        let read = self.client.load_app_rules();
         self.read = Some(cx.spawn(async move |view, cx| {
             let result = read.await;
             let _ = view.update(cx, |this, cx| {
@@ -151,16 +151,15 @@ impl Classification {
             .filter(|app| !rules.app_links.contains_key(&app.exe))
             .collect();
         let locale = self.client.locale.get();
-        ordered.sort_by(|a, b| {
-            super::category_manager::compare_names(locale, &a.name, &b.name).then(a.exe.cmp(&b.exe))
-        });
+        ordered
+            .sort_by(|a, b| super::compare_names(locale, &a.name, &b.name).then(a.exe.cmp(&b.exe)));
         let first_screen = ordered
             .into_iter()
             .filter(|app| {
                 (query.is_empty()
                     || app.name.to_lowercase().contains(&query)
                     || app.exe.to_lowercase().contains(&query))
-                    && self.accepts_category(app.track, &app.category)
+                    && self.accepts_app(app.track)
             })
             .skip(start)
             .take(count)
@@ -190,12 +189,7 @@ impl Classification {
         !self.busy && self.read.is_none() && self.preparing.is_none()
     }
 
-    fn present(
-        &mut self,
-        rules: Rc<ClassificationRules>,
-        icons: Rc<CardIcons>,
-        cx: &mut Context<Self>,
-    ) {
+    fn present(&mut self, rules: Rc<AppRules>, icons: Rc<CardIcons>, cx: &mut Context<Self>) {
         self.preparing = None;
         if self.cache.version != Some(version(&self.client)) {
             self.reload(cx);
@@ -207,7 +201,6 @@ impl Classification {
             self.pending.clear();
             self.app_members_open = None;
             self.link_edits.clear();
-            self.category_edits.clear();
             self.editing_name = None;
             self.saved_reload = false;
             self.busy = false;

@@ -60,7 +60,7 @@ pub(super) fn format(hwnd: HWND, name: &str) -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
-fn classification_color_editor() -> Result<(), Error> {
+fn app_color_editor() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
@@ -90,12 +90,12 @@ fn classification_color_editor() -> Result<(), Error> {
     );
     let pid = host.0.id();
     let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Classification")?;
+    click(hwnd, "App Management")?;
     set(hwnd, "Search apps", "Studio")?;
     wait("single card", || {
         (names(hwnd)
             .iter()
-            .filter(|n| n.starts_with("Category ･ "))
+            .filter(|n| n.as_str() == "Edit app name")
             .count()
             == 1)
             .then_some(())
@@ -108,9 +108,10 @@ fn classification_color_editor() -> Result<(), Error> {
     ] {
         wait(name, || named(hwnd, name)).map_err(|e| format!("{e}: {:?}", names(hwnd)))?;
     }
+    let default = format!("#{:06X}", patina_activity::default_app_color("studio.exe"));
     press(hwnd, "Color")?;
-    wait("category default color", || {
-        (value(hwnd, "Hex color value").as_deref() == Some("#4790CF")).then_some(())
+    wait("application default color", || {
+        (value(hwnd, "Hex color value").as_deref() == Some(default.as_str())).then_some(())
     })?;
     let mut screen_capture_available = true;
     for cancel in [true, false] {
@@ -126,7 +127,10 @@ fn classification_color_editor() -> Result<(), Error> {
                 log.contains("0x80070005"),
                 "unexpected screen capture failure: {log}"
             );
-            assert_eq!(value(hwnd, "Hex color value").as_deref(), Some("#4790CF"));
+            assert_eq!(
+                value(hwnd, "Hex color value").as_deref(),
+                Some(default.as_str())
+            );
             assert!(unsafe {
                 button(hwnd, "Eyedropper")
                     .unwrap()
@@ -151,7 +155,10 @@ fn classification_color_editor() -> Result<(), Error> {
                 .is_none()
                 .then_some(())
         })?;
-        assert_eq!(value(hwnd, "Hex color value").as_deref(), Some("#4790CF"));
+        assert_eq!(
+            value(hwnd, "Hex color value").as_deref(),
+            Some(default.as_str())
+        );
         wait("eyedropper ready again", || unsafe {
             button(hwnd, "Eyedropper")?
                 .CurrentIsEnabled()
@@ -212,7 +219,7 @@ fn classification_color_editor() -> Result<(), Error> {
     })?;
     click(hwnd, "Color")?;
     wait("cancel restores color", || {
-        (value(hwnd, "Hex color value").as_deref() == Some("#4790CF")).then_some(())
+        (value(hwnd, "Hex color value").as_deref() == Some(default.as_str())).then_some(())
     })
     .map_err(|e| {
         format!(
@@ -296,17 +303,17 @@ fn classification_color_editor() -> Result<(), Error> {
         Ok::<_,Error>(())
     })?;
     click(hwnd, "Today")?;
-    wait("classification page left", || {
+    wait("App Management page left", || {
         field(hwnd, "Search apps").is_none().then_some(())
     })?;
-    click(hwnd, "Classification")?;
+    click(hwnd, "App Management")?;
     set(hwnd, "Search apps", "Studio")?;
     click(hwnd, "Color")?;
     wait("reopened saved color", || {
         (value(hwnd, "Hex color value").as_deref() == Some("#35A69E")).then_some(())
     })?;
     click(hwnd, "Restore default color")?;
-    wait("reset prefers icon over category color", || {
+    wait("reset uses the icon color", || {
         (value(hwnd, "Hex color value").as_deref() == Some("#2060C0")).then_some(())
     })?;
     key(hwnd, 0x1b)?;
@@ -326,14 +333,14 @@ fn classification_color_editor() -> Result<(), Error> {
         Ok::<_, Error>(())
     })?;
     click(hwnd, "Today")?;
-    wait("classification page left after reset", || {
+    wait("App Management page left after reset", || {
         field(hwnd, "Search apps").is_none().then_some(())
     })?;
-    click(hwnd, "Classification")?;
+    click(hwnd, "App Management")?;
     set(hwnd, "Search apps", "Studio")?;
     click(hwnd, "Color")?;
-    wait("invalid icon falls back to category", || {
-        (value(hwnd, "Hex color value").as_deref() == Some("#4790CF")).then_some(())
+    wait("invalid icon falls back to the app color", || {
+        (value(hwnd, "Hex color value").as_deref() == Some(default.as_str())).then_some(())
     })?;
     if screen_capture_available {
         click(hwnd, "Eyedropper")?;

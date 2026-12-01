@@ -3,9 +3,6 @@ use crate::data::import::model::{
     CanonicalImportRecord, ImportBatchDto, ImportCommitReportDto, ImportDeleteReportDto,
     ImportRecordType,
 };
-use crate::data::repositories::classification_settings::{
-    apply_classification_setting_mutations_in_tx, ClassificationSettingMutation,
-};
 use sha2::{Digest, Sha256};
 use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::HashSet;
@@ -119,7 +116,6 @@ pub async fn commit_records(
     source_fingerprint: &str,
     records: &[CanonicalImportRecord],
     error_records: usize,
-    classification_mutations: &[ClassificationSettingMutation],
 ) -> Result<ImportCommitReportDto, String> {
     let mut tx = pool
         .begin()
@@ -183,10 +179,6 @@ pub async fn commit_records(
         }
     }
 
-    apply_classification_setting_mutations_in_tx(&mut tx, classification_mutations)
-        .await
-        .map_err(|error| format!("failed to apply imported classifications: {error}"))?;
-
     tx.commit()
         .await
         .map_err(|error| format!("failed to commit canonical import: {error}"))?;
@@ -226,8 +218,8 @@ async fn insert_exact_record(
     sqlx::query(
         "INSERT INTO import_exact_sessions (
             batch_id, fingerprint, app_name, exe_name, window_title,
-            start_time, end_time, duration, source_category
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            start_time, end_time, duration
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(batch_id)
     .bind(record_fingerprint(record))
@@ -237,7 +229,6 @@ async fn insert_exact_record(
     .bind(record.start_time_ms)
     .bind(end_time)
     .bind(record.duration_ms)
-    .bind(&record.category)
     .execute(&mut **tx)
     .await
     .map_err(|error| format!("failed to insert exact imported session: {error}"))?;
@@ -253,8 +244,8 @@ async fn insert_hour_bucket(
     sqlx::query(
         "INSERT INTO import_time_buckets (
             batch_id, fingerprint, app_name, exe_name, bucket_start_time,
-            duration, source_category
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            duration
+         ) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(batch_id)
     .bind(record_fingerprint(record))
@@ -262,7 +253,6 @@ async fn insert_hour_bucket(
     .bind(&record.exe_name)
     .bind(record.start_time_ms)
     .bind(record.duration_ms)
-    .bind(&record.category)
     .execute(&mut **tx)
     .await
     .map_err(|error| format!("failed to insert imported hour bucket: {error}"))?;
@@ -316,7 +306,6 @@ mod tests {
             exe_name: "code.exe".to_string(),
             app_name: Some("Code".to_string()),
             title: (record_type == ImportRecordType::ExactSession).then(|| "Editor".to_string()),
-            category: Some("Development".to_string()),
         }
     }
 
@@ -330,17 +319,9 @@ mod tests {
             exact_record,
             record(ImportRecordType::HourBucket, 2_000),
         ];
-        let first = commit_records(
-            &pool,
-            "one.csv",
-            "patina-csv",
-            "one",
-            &first_records,
-            0,
-            &[],
-        )
-        .await
-        .unwrap();
+        let first = commit_records(&pool, "one.csv", "patina-csv", "one", &first_records, 0)
+            .await
+            .unwrap();
         assert_eq!(first.imported_records, 2);
         assert_eq!(first.duplicate_records, 1);
         let native_session_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
@@ -364,17 +345,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(imported_source_path_count, 0);
-        let duplicate = commit_records(
-            &pool,
-            "one.csv",
-            "patina-csv",
-            "one",
-            &first_records,
-            0,
-            &[],
-        )
-        .await
-        .unwrap();
+        let duplicate = commit_records(&pool, "one.csv", "patina-csv", "one", &first_records, 0)
+            .await
+            .unwrap();
         assert_eq!(duplicate.imported_records, 0);
         assert_eq!(duplicate.duplicate_records, 3);
         assert_eq!(list(&pool).await.unwrap().len(), 1);
@@ -437,6 +410,12 @@ mod tests {
     async fn deleting_one_import_batch_preserves_other_external_batches() {
         let pool = setup_pool().await;
         let override_key = "__app_override::code.exe";
+        sqlx::query("INSERT INTO settings(key,value) VALUES(?,?)")
+            .bind(override_key)
+            .bind(r#"{"displayName":"Code"}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
         let first = commit_records(
             &pool,
             "one.csv",
@@ -444,10 +423,6 @@ mod tests {
             "source-one",
             &[record(ImportRecordType::ExactSession, 1_000)],
             0,
-            &[ClassificationSettingMutation {
-                key: override_key.to_string(),
-                value: Some(r#"{"category":"development","enabled":true}"#.to_string()),
-            }],
         )
         .await
         .unwrap();
@@ -458,7 +433,6 @@ mod tests {
             "source-two",
             &[record(ImportRecordType::ExactSession, 3_000)],
             0,
-            &[],
         )
         .await
         .unwrap();
@@ -500,7 +474,6 @@ mod tests {
             "one",
             &[record(ImportRecordType::ExactSession, 1000)],
             0,
-            &[],
         )
         .await
         .unwrap();
@@ -511,7 +484,6 @@ mod tests {
             "two",
             &[record(ImportRecordType::HourBucket, 3000)],
             0,
-            &[],
         )
         .await
         .unwrap();
@@ -532,7 +504,12 @@ mod tests {
     async fn deleting_the_last_external_records_keeps_configured_app_icons() {
         let pool = setup_pool().await;
         let override_key = "__app_override::code.exe";
-        let category_key = "__custom_category::custom:category_focus";
+        sqlx::query("INSERT INTO settings(key,value) VALUES(?,?)")
+            .bind(override_key)
+            .bind(r#"{"displayName":"Code"}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
         let report = commit_records(
             &pool,
             "one.csv",
@@ -540,18 +517,6 @@ mod tests {
             "import-only-source",
             &[record(ImportRecordType::ExactSession, 1_000)],
             0,
-            &[
-                ClassificationSettingMutation {
-                    key: override_key.to_string(),
-                    value: Some(
-                        r#"{"category":"custom:category_focus","enabled":true}"#.to_string(),
-                    ),
-                },
-                ClassificationSettingMutation {
-                    key: category_key.to_string(),
-                    value: Some("1".to_string()),
-                },
-            ],
         )
         .await
         .unwrap();
@@ -575,17 +540,8 @@ mod tests {
                 .fetch_optional(&pool)
                 .await
                 .unwrap();
-        let category_value: Option<String> =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-                .bind(category_key)
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
         assert_eq!(remaining_external_records, 0);
-        assert_eq!(
-            override_value.as_deref(),
-            Some(r#"{"category":"custom:category_focus","enabled":true}"#)
-        );
+        assert_eq!(override_value.as_deref(), Some(r#"{"displayName":"Code"}"#));
         assert_eq!(
             sqlx::query_scalar::<_, i64>(
                 "SELECT count(*) FROM icon_cache WHERE exe_name=\'code.exe\'"
@@ -595,13 +551,18 @@ mod tests {
             .unwrap(),
             1
         );
-        assert_eq!(category_value.as_deref(), Some("1"));
     }
 
     #[tokio::test]
     async fn deleting_external_records_preserves_the_override_for_a_native_app() {
         let pool = setup_pool().await;
         let override_key = "__app_override::code.exe";
+        sqlx::query("INSERT INTO settings(key,value) VALUES(?,?)")
+            .bind(override_key)
+            .bind(r#"{"displayName":"Code"}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
         let report = commit_records(
             &pool,
             "one.csv",
@@ -609,10 +570,6 @@ mod tests {
             "mixed-source",
             &[record(ImportRecordType::ExactSession, 1_000)],
             0,
-            &[ClassificationSettingMutation {
-                key: override_key.to_string(),
-                value: Some(r#"{"category":"development","enabled":true}"#.to_string()),
-            }],
         )
         .await
         .unwrap();
@@ -637,78 +594,5 @@ mod tests {
                 .await
                 .unwrap();
         assert!(override_value.is_some());
-    }
-
-    #[tokio::test]
-    async fn classification_validation_failure_rolls_back_the_entire_import_transaction() {
-        let pool = setup_pool().await;
-        let valid_key = "__custom_category::custom:category_focus";
-        let result = commit_records(
-            &pool,
-            "one.csv",
-            "patina-csv",
-            "atomic-source",
-            &[record(ImportRecordType::ExactSession, 1_000)],
-            0,
-            &[
-                ClassificationSettingMutation {
-                    key: valid_key.to_string(),
-                    value: Some("1".to_string()),
-                },
-                ClassificationSettingMutation {
-                    key: "tracking_paused".to_string(),
-                    value: Some("1".to_string()),
-                },
-            ],
-        )
-        .await;
-
-        assert!(result.is_err());
-        assert!(list(&pool).await.unwrap().is_empty());
-        let exact_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_exact_sessions")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let category_value: Option<String> =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-                .bind(valid_key)
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(exact_count, 0);
-        assert_eq!(category_value, None);
-    }
-
-    #[tokio::test]
-    async fn deleting_an_import_batch_preserves_categories_created_during_import() {
-        let pool = setup_pool().await;
-        let category_key = "__custom_category::custom:category_focus";
-        let report = commit_records(
-            &pool,
-            "one.csv",
-            "patina-csv",
-            "category-source",
-            &[record(ImportRecordType::ExactSession, 1_000)],
-            0,
-            &[ClassificationSettingMutation {
-                key: category_key.to_string(),
-                value: Some("1".to_string()),
-            }],
-        )
-        .await
-        .unwrap();
-
-        delete(&pool, report.batch_id.as_deref().unwrap())
-            .await
-            .unwrap();
-
-        let category_value: Option<String> =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-                .bind(category_key)
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(category_value.as_deref(), Some("1"));
-        assert!(list(&pool).await.unwrap().is_empty());
     }
 }

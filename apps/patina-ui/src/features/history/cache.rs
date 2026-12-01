@@ -11,14 +11,12 @@ struct CachedDay {
 pub(crate) struct HistoryCache {
     version: Option<(Locale, u64)>,
     days: Vec<CachedDay>,
-    modes: Option<[u8; 2]>,
 }
 
 impl HistoryCache {
     pub(super) fn set_version(&mut self, version: (Locale, u64)) {
         if self.version != Some(version) {
             self.days.clear();
-            self.modes = None;
             self.version = Some(version);
         }
     }
@@ -28,18 +26,11 @@ impl History {
     pub(crate) fn with_cache(mut self, cache: HistoryCache) -> Self {
         self.cache = cache;
         self.restore_day();
-        if let Some(modes) = self.cache.modes {
-            self.apply_modes(modes);
-            self.modes_ready = true;
-        }
         self
     }
 
     pub(crate) fn take_cache(&mut self) -> HistoryCache {
         self.cache_day();
-        if self.modes_ready && self.cache.version == Some(self.cache_version()) {
-            self.cache.modes = Some(self.modes());
-        }
         mem::take(&mut self.cache)
     }
 

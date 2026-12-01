@@ -32,7 +32,6 @@ pub struct CanonicalImportRecord {
     pub exe_name: String,
     pub app_name: Option<String>,
     pub title: Option<String>,
-    pub category: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

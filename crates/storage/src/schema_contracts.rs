@@ -388,6 +388,24 @@ pub(super) async fn has_retired_web_recording(pool: &Pool<Sqlite>) -> Result<boo
     .map_err(|error| format!("failed to inspect web recording retirement: {error}"))
 }
 
+pub(super) async fn has_retired_app_categories(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    let applied: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=? AND description=? AND success=1)",
+    )
+    .bind(crate::schema::APP_CATEGORY_RETIREMENT_VERSION)
+    .bind(crate::schema::APP_CATEGORY_RETIREMENT_DESCRIPTION)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| format!("failed to inspect application category retirement: {error}"))?;
+    Ok(applied
+        && !table_columns(pool, "import_exact_sessions")
+            .await?
+            .contains("source_category")
+        && !table_columns(pool, "import_time_buckets")
+            .await?
+            .contains("source_category"))
+}
+
 pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, String> {
     let scheduled_backup_migration_count = if has_scheduled_backup_schema(pool).await? {
         2
@@ -462,10 +480,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::REMINDER_IDENTITY_MIGRATION_VERSION as usize
                 && has_focus_history(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::FOCUS_HISTORY_VERSION as usize
                 && has_retired_web_recording(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::WEB_RECORDING_RETIREMENT_VERSION as usize
+                && has_retired_app_categories(pool).await?,
         ))
 }
 

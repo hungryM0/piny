@@ -25,7 +25,7 @@ fn counts(db: &Path) -> Result<Vec<i64>, Error> {
             "SELECT COUNT(*) FROM import_exact_sessions WHERE exe_name='writer.exe'",
             "SELECT exact_session_count FROM import_batches WHERE id='test'",
             "SELECT hour_bucket_count FROM import_batches WHERE id='test'",
-            "SELECT COUNT(*) FROM settings WHERE key='__app_override::studio.exe' AND value='{\"category\":\"development\",\"displayName\":\"Studio\"}'",
+            "SELECT COUNT(*) FROM settings WHERE key='__app_override::studio.exe' AND value='{\"displayName\":\"Studio\"}'",
             "SELECT COUNT(*) FROM anonymous_activity",
             "SELECT COUNT(*) FROM icon_cache WHERE lower(exe_name)='studio.exe'",
             "SELECT COUNT(*) FROM settings WHERE key='__app_link::writer.exe'",
@@ -48,7 +48,7 @@ fn ready(hwnd: HWND) -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
-fn classification_delete_records() -> Result<(), Error> {
+fn app_delete_records() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
@@ -83,7 +83,7 @@ fn classification_delete_records() -> Result<(), Error> {
     );
     let pid = host.0.id();
     let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Classification")?;
+    click(hwnd, "App Management")?;
     let search = wait("search", || {
         controls(hwnd).ok()?.into_iter().find(|e| unsafe {
             e.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
@@ -98,7 +98,7 @@ fn classification_delete_records() -> Result<(), Error> {
     wait("single application", || {
         (names(hwnd)
             .iter()
-            .filter(|n| n.starts_with("Category ･ "))
+            .filter(|n| n.as_str() == "Edit app name")
             .count()
             == 1)
             .then_some(())
@@ -152,8 +152,8 @@ fn classification_delete_records() -> Result<(), Error> {
         named(hwnd, "Studio ･ studio.exe").is_none().then_some(())
     })?;
     assert_eq!(counts(&db)?, [0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1]);
-    wait("application removed from classification", || {
-        named(hwnd, "Category ･ Studio").is_none().then_some(())
+    wait("application removed from App Management", || {
+        named(hwnd, "Studio").is_none().then_some(())
     })?;
     let tray = wait("tray", || window(pid, w!("Patina Tray")))?;
     command(tray, 2)?;

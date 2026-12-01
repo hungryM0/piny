@@ -13,7 +13,22 @@ async fn widget_retirement_snapshot_replace_merge_and_reexport_preserve_data() {
         let source_path = dir.0.join("source.db");
         let source = crate::data::sqlite_pool::open_single_connection_sqlite_pool(&source_path,true).await.unwrap();
         pools.push(source.clone());
-        crate::data::sqlite_pool::prepare_pool_schema(&source,&source_path).await.unwrap();
+        {
+            use sqlx::migrate::{Migrate, Migration, MigrationType};
+            let mut connection = source.acquire().await.unwrap();
+            connection.ensure_migrations_table("_sqlx_migrations").await.unwrap();
+            for migration in schema::tracker_migrations().into_iter()
+                .take_while(|migration| migration.version <= schema::WEB_RECORDING_RETIREMENT_VERSION)
+            {
+                connection.apply("_sqlx_migrations", &Migration::new(
+                    migration.version,
+                    migration.description.into(),
+                    MigrationType::ReversibleUp,
+                    sqlx::SqlStr::from_static(migration.sql),
+                    false,
+                )).await.unwrap();
+            }
+        }
         source.execute("DELETE FROM _sqlx_migrations WHERE version>=17;
             DROP TABLE tool_activity_reminder_extensions;
             INSERT INTO settings(key,value) VALUES ('minimize_behavior','widget'),('widget_placement','broken'),('widget_expansion_preference','pinned'),('widget_side','right'),('widget_anchor_y','0.7'),('mini_window_preferences','{\"held\":true}'),('language','es');

@@ -662,9 +662,9 @@ mod tests {
         }
         let mut measurements = Vec::new();
         for (name, deep, search, expected) in [
-            ("classification-catalog-first-page", false, "", 120),
-            ("classification-catalog-deep-page", true, "", 120),
-            ("classification-catalog-search", false, "Native App 1499", 1),
+            ("app_management-catalog-first-page", false, "", 120),
+            ("app_management-catalog-deep-page", true, "", 120),
+            ("app_management-catalog-search", false, "Native App 1499", 1),
         ] {
             let mut durations = Vec::new();
             for _ in 0..12 {
@@ -725,7 +725,7 @@ mod tests {
             assert_eq!(page.rows.len(), 120);
             assert!(page.fallback_reason.is_some());
         }
-        measurements.push(json!({"name":"classification-catalog-fallback","durations":durations,"returnedRows":120,"readPath":"facts","fixtureRows":300}));
+        measurements.push(json!({"name":"app_management-catalog-fallback","durations":durations,"returnedRows":120,"readPath":"facts","fixtureRows":300}));
         fallback_pool.close().await;
         println!(
             "PATINA_CATALOG_BENCH={}",

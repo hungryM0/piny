@@ -1,13 +1,12 @@
 use quietpro::{APP_CARD_GAP, content_card, heading, page, page_actions, page_title_row};
 mod card;
-mod category_manager;
 use card::Card;
 mod color_picker;
 mod layout;
 mod links;
 mod presentation;
+pub(crate) use presentation::AppManagementCache;
 use presentation::CardIcons;
-pub(crate) use presentation::ClassificationCache;
 
 use crate::features::source_icon::cache::SourceIcon;
 use crate::{
@@ -20,14 +19,14 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use patina_activity_model::{ClassificationRules, text};
+use patina_activity_model::{AppRules, text};
 use quietpro::{ButtonSizeExt, ControlSize, Icon, text_button};
 use std::{collections::BTreeMap, rc::Rc};
-pub(crate) struct Classification {
+pub(crate) struct AppManagement {
     focus: FocusHandle,
     client: Rc<Client>,
-    rules: Option<Rc<ClassificationRules>>,
-    cache: ClassificationCache,
+    rules: Option<Rc<AppRules>>,
+    cache: AppManagementCache,
     read: Option<Task<()>>,
     preparing: Option<Task<()>>,
     icons: Rc<CardIcons>,
@@ -38,19 +37,6 @@ pub(crate) struct Classification {
     search: Entity<InputState>,
     editing_name: Option<String>,
     rename_focus: BTreeMap<String, FocusHandle>,
-    category_edits: BTreeMap<String, patina_activity_model::CategoryEdit>,
-    category_manager: bool,
-    category_editing: bool,
-    category_confirmation: Option<(String, String)>,
-    category_picker: Option<(String, Entity<color_picker::ColorPicker>)>,
-    category_focus: BTreeMap<String, FocusHandle>,
-    category_title_focus: FocusHandle,
-    category_editor_focus: FocusHandle,
-    category_trigger_focus: FocusHandle,
-    category_cancel_focus: FocusHandle,
-    category_id: Option<String>,
-    category_name: Entity<InputState>,
-    category_filter: Option<String>,
     color_picker: Option<(String, Entity<color_picker::ColorPicker>)>,
     color_focus: BTreeMap<String, FocusHandle>,
     color_format: usize,
@@ -64,7 +50,7 @@ pub(crate) struct Classification {
     viewport_height: Pixels,
     link_search: Entity<InputState>,
     filter: usize,
-    filter_focus: [FocusHandle; 4],
+    filter_focus: [FocusHandle; 2],
     busy: bool,
     error: bool,
     deleting: Option<Card>,
@@ -73,10 +59,10 @@ pub(crate) struct Classification {
     delete_cancel: FocusHandle,
     delete_focus: BTreeMap<String, FocusHandle>,
 }
-impl Classification {
+impl AppManagement {
     pub(crate) fn new(
         client: Rc<Client>,
-        cache: ClassificationCache,
+        cache: AppManagementCache,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -93,7 +79,6 @@ impl Classification {
                 f
             })
         };
-        let category_name = field("mapping.renameCategoryPlaceholder", win, cx);
         let search = field("mapping.appSearchPlaceholder", win, cx);
         search.update(cx, |input, cx| {
             input.set_placeholder(
@@ -102,24 +87,15 @@ impl Classification {
                 cx,
             );
         });
-        cx.observe(&category_name, |_, _, cx| cx.notify()).detach();
-        cx.subscribe_in(&category_name, win, |this, _, event, win, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.accept_category_name(win, cx);
-            }
-        })
-        .detach();
         let link_search = field("mapping.addLinkedApp", win, cx);
         cx.observe(&link_search, |_, _, cx| cx.notify()).detach();
         let name = field("mapping.editAppName", win, cx);
-        for input in [&name, &category_name] {
-            cx.subscribe(input, |_, _, event, cx| {
-                if matches!(event, InputEvent::Focus | InputEvent::Blur) {
-                    cx.notify();
-                }
-            })
-            .detach();
-        }
+        cx.subscribe(&name, |_, _, event, cx| {
+            if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                cx.notify();
+            }
+        })
+        .detach();
         name.update(cx, |input, cx| {
             input.set_validator(|value, _| value.trim().encode_utf16().count() <= 80, cx)
         });
@@ -163,19 +139,6 @@ impl Classification {
             search,
             editing_name: None,
             rename_focus: BTreeMap::new(),
-            category_name,
-            category_manager: false,
-            category_editing: false,
-            category_confirmation: None,
-            category_picker: None,
-            category_focus: BTreeMap::new(),
-            category_title_focus: cx.focus_handle(),
-            category_editor_focus: cx.focus_handle(),
-            category_trigger_focus: cx.focus_handle(),
-            category_cancel_focus: cx.focus_handle(),
-            category_id: None,
-            category_edits: BTreeMap::new(),
-            category_filter: None,
             color_picker: None,
             color_focus: BTreeMap::new(),
             color_format: 0,
@@ -212,17 +175,10 @@ impl Classification {
                 .find(|card| card.key == key)
         })
     }
-    fn accepts_category(&self, tracked: bool, category: &str) -> bool {
-        self.category_filter
-            .as_deref()
-            .is_none_or(|filter| filter == category)
-            && match self.filter {
-                1 => tracked && category != "other",
-                2 => tracked && category == "other",
-                3 => !tracked,
-                _ => tracked,
-            }
+    fn accepts_app(&self, tracked: bool) -> bool {
+        tracked == (self.filter == 0)
     }
+
     fn finish_name(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let exe = self.editing_name.take()?;
         let name = self.name.read(cx).value().trim().to_owned();
@@ -267,24 +223,6 @@ impl Classification {
                     draft != *saved
                 })
             })
-            || self.category_edits.values().any(|e| {
-                if e.replacement.is_some() {
-                    return e.previous.is_some();
-                }
-                e.previous.as_ref() != Some(&e.label)
-                    || e.color.as_ref().is_some_and(|color| {
-                        let before = e
-                            .previous_color
-                            .clone()
-                            .unwrap_or_else(|| self.default_category_color(&e.id));
-                        let after = if color.is_empty() {
-                            self.default_category_color(&e.id)
-                        } else {
-                            color.clone()
-                        };
-                        !before.eq_ignore_ascii_case(&after)
-                    })
-            })
     }
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         if self.saved_reload && self.error {
@@ -297,14 +235,9 @@ impl Classification {
         self.finish_name(cx);
         self.color_picker = None;
         self.busy = true;
-        let write = self.client.save_classification_rules(
-            self.pending
-                .values()
-                .map(|a| self.effective_rule(a))
-                .map(|a| a.app_rule())
-                .collect(),
+        let write = self.client.save_app_rules(
+            self.pending.values().map(Card::app_rule).collect(),
             self.link_edits.values().cloned().collect(),
-            self.category_edits.values().cloned().collect(),
         );
         cx.spawn(async move |view, cx| {
             let res = write.await;
@@ -379,7 +312,7 @@ impl Classification {
         cx.notify();
     }
 }
-impl Render for Classification {
+impl Render for AppManagement {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_height = win.viewport_size().height;
         let c = self.client.palette(win);
@@ -399,7 +332,6 @@ impl Render for Classification {
                         t.pending.clear();
                         t.app_members_open = None;
                         t.link_edits.clear();
-                        t.category_edits.clear();
                         t.editing_name = None;
                         t.color_picker = None;
                         cx.notify();
@@ -438,7 +370,7 @@ impl Render for Classification {
         .inset_0();
         let mut body = page(c)
             .child(pointer_events)
-            .child(page_title_row(tr("mapping.title"), Icon::Sparkles, c).child(actions));
+            .child(page_title_row(tr("mapping.title"), Icon::AppWindow, c).child(actions));
         if self.error {
             body = body.child(
                 text_button("retry", tr("common.retry"), c, true)
@@ -457,32 +389,21 @@ impl Render for Classification {
             .cloned()
             .map(Card::from)
             .collect();
-        let categories = self.categories();
         let apps: Vec<_> = cards
             .into_iter()
-            .map(|a| self.effective_rule(self.pending.get(&a.key).unwrap_or(&a)))
+            .map(|a| self.pending.get(&a.key).cloned().unwrap_or(a))
             .collect();
         let total = apps.iter().filter(|a| a.track).count();
-        let unclassified = apps
-            .iter()
-            .filter(|a| a.track && a.category == "other")
-            .count();
-        let counts = [total, total - unclassified, unclassified];
         let filter_options = [
-            ("mapping.filters.all", None),
-            ("mapping.filters.classified", None),
-            ("mapping.filters.other", None),
-            ("mapping.excludeStats", Some(Icon::ListX)),
+            (format!("{} ({total})", tr("mapping.filters.all")), None),
+            (tr("mapping.excludeStats"), Some(Icon::ListX)),
         ];
         let view = cx.weak_entity();
         let filters = quietpro::segmented_with_medium_labels(
-            ("classification-filters", tr("mapping.title")),
-            std::array::from_fn::<_, 4, _>(|i| {
-                let (key, icon) = filter_options[i];
-                let label = counts
-                    .get(i)
-                    .map_or_else(|| tr(key), |count| format!("{} ({count})", tr(key)));
-                (i, label, icon, self.filter_focus[i].clone())
+            ("app-management-filters", tr("mapping.title")),
+            std::array::from_fn::<_, 2, _>(|i| {
+                let (label, icon) = &filter_options[i];
+                (i, label.clone(), *icon, self.filter_focus[i].clone())
             }),
             self.filter,
             true,
@@ -495,36 +416,6 @@ impl Render for Classification {
                 });
             },
         );
-        let category_ids: Rc<[_]> = categories.iter().map(|(id, _)| id.clone()).collect();
-        let filter_ids = category_ids.clone();
-        let selected_category = category_ids
-            .iter()
-            .position(|id| self.category_filter.as_ref() == Some(id))
-            .map_or(0, |i| i + 1);
-        let options = std::iter::once((0, SharedString::from(tr("mapping.filters.all")))).chain(
-            categories
-                .iter()
-                .enumerate()
-                .map(|(i, (_, name))| (i + 1, SharedString::from(name.clone()))),
-        );
-        let view = cx.weak_entity();
-        let category_dropdown = quietpro::Dropdown::new(
-            "category-filter",
-            tr("mapping.categoryFilter"),
-            options,
-            selected_category,
-            c,
-            move |index, _, cx| {
-                let _ = view.update(cx, |t, cx| {
-                    t.category_filter = index
-                        .checked_sub(1)
-                        .and_then(|i| filter_ids.get(i))
-                        .cloned();
-                    cx.notify();
-                });
-            },
-        )
-        .icon(Icon::Funnel, selected_category != 0);
         let mut tools = div()
             .flex()
             .flex_wrap()
@@ -542,28 +433,7 @@ impl Render for Classification {
             )
             .w(px(200.))
             .h(ControlSize::Medium.height())
-            .pr(px(4.))
-            .child(category_dropdown),
-        );
-        tools = tools.child(div().flex_1());
-        tools = tools.child(
-            text_button(
-                "manage-categories",
-                tr("mapping.categoryControl"),
-                c,
-                !self.busy,
-            )
-            .control_size(ControlSize::Medium)
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .track_focus(&self.category_trigger_focus)
-            .on_click(cx.listener(|t, _, win, cx| {
-                t.category_manager = true;
-                t.category_editing = false;
-                t.category_confirmation = None;
-                win.focus(&t.category_title_focus, cx);
-                cx.notify();
-            })),
+            .pr(px(4.)),
         );
         let query = self.search.read(cx).value().to_lowercase();
         let mut grid = div()
@@ -575,11 +445,10 @@ impl Render for Classification {
             .flex_col();
         let mut visible: Vec<_> = apps
             .into_iter()
-            .filter(|a| self.matches_card(a, &query) && self.accepts_category(a.track, &a.category))
+            .filter(|a| self.matches_card(a, &query) && self.accepts_app(a.track))
             .collect();
         visible.sort_by(|a, b| {
-            category_manager::compare_names(locale, &a.name, &b.name)
-                .then(a.identity.cmp(&b.identity))
+            compare_names(locale, &a.name, &b.name).then(a.identity.cmp(&b.identity))
         });
         if visible.is_empty() {
             grid = grid.child(label(tr("mapping.emptyState")));
@@ -587,13 +456,7 @@ impl Render for Classification {
         let (slots, focus) = self.link_layout.arrange(
             visible.iter().map(|a| a.key.clone()).collect(),
             self.app_members_open.as_deref(),
-            format!(
-                "{}:{:?}:{}:{:?}",
-                self.filter,
-                self.category_filter,
-                query,
-                win.viewport_size()
-            ),
+            format!("{}:{}:{:?}", self.filter, query, win.viewport_size()),
             &self.list_scroll,
         );
         if let Some(key) = focus {
@@ -603,11 +466,6 @@ impl Render for Classification {
                 .or_insert_with(|| cx.focus_handle());
             win.focus(focus, cx);
         }
-        let category_options: Rc<[_]> = categories
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_, name))| (i, SharedString::from(name)))
-            .collect();
         let mut by_key: std::collections::HashMap<_, _> = visible
             .into_iter()
             .map(|card| (card.key.clone(), Rc::new(card)))
@@ -633,17 +491,7 @@ impl Render for Classification {
                         .pb(px(APP_CARD_GAP));
                         for card in rows[index * 2..].iter().take(2) {
                             row = if let Some(card) = card {
-                                row.child(
-                                    this.rule_card(
-                                        card,
-                                        &category_ids,
-                                        &category_options,
-                                        dirty,
-                                        win,
-                                        cx,
-                                    )
-                                    .test_support(),
-                                )
+                                row.child(this.rule_card(card, dirty, win, cx).test_support())
                             } else {
                                 row.child(div().h(px(92.)))
                             };
@@ -655,7 +503,7 @@ impl Render for Classification {
             // Each virtual row includes a trailing gap. Extend the list below the clip by
             // one gap so the final card reaches the same inset as the panel's sides.
             grid = grid.child(
-                uniform_list("classification-rows", count, render)
+                uniform_list("app-management-rows", count, render)
                     .track_scroll(&scroll)
                     .w_full()
                     .flex_1()
@@ -777,31 +625,52 @@ impl Render for Classification {
                 .close_on_backdrop_press(!self.busy),
             );
         }
-        if self.category_manager {
-            let dialog = self.render_category_manager(c, win, cx);
-            body = body.child(dialog);
-            if let Some((id, target)) = self.category_confirmation.clone() {
-                body = body.child(self.render_category_confirmation(id, target, c, win, cx));
-            } else if self.category_editing {
-                body = body.child(self.render_category_name_dialog(c, win, cx));
-            }
-            return body;
-        }
         body
     }
 }
 
-impl gpui_kit::EventEmitter<crate::windows::main::Saved> for Classification {}
+use std::cmp::Ordering;
+use windows::{
+    Win32::Globalization::{
+        CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringEx, NORM_IGNORECASE,
+    },
+    core::HSTRING,
+};
 
-impl Classification {
+pub(super) fn compare_names(
+    locale: patina_activity_model::Locale,
+    left: &str,
+    right: &str,
+) -> Ordering {
+    let left_utf16: Vec<_> = left.encode_utf16().collect();
+    let right_utf16: Vec<_> = right.encode_utf16().collect();
+    match unsafe {
+        CompareStringEx(
+            &HSTRING::from(locale.tag()),
+            NORM_IGNORECASE,
+            &left_utf16,
+            &right_utf16,
+            None,
+            None,
+            None,
+        )
+    } {
+        CSTR_LESS_THAN => Ordering::Less,
+        CSTR_GREATER_THAN => Ordering::Greater,
+        CSTR_EQUAL => Ordering::Equal,
+        _ => left.to_lowercase().cmp(&right.to_lowercase()),
+    }
+}
+
+impl gpui_kit::EventEmitter<crate::windows::main::Saved> for AppManagement {}
+
+impl AppManagement {
     fn card_icon(&self, card: &Card) -> Option<&SourceIcon> {
         self.icons.get(&card.identity.to_lowercase())?.as_ref()
     }
     fn rule_card(
         &mut self,
         a: &Rc<Card>,
-        category_ids: &Rc<[String]>,
-        category_options: &Rc<[(usize, SharedString)]>,
         dirty: bool,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -824,38 +693,6 @@ impl Classification {
             .entry(a.key.clone())
             .or_insert_with(|| cx.focus_handle());
         let draft = a.clone();
-        let selected_category = category_ids
-            .iter()
-            .position(|id| id == &a.category)
-            .unwrap_or(0);
-        let category_action = draft.clone();
-        let category_ids = category_ids.clone();
-        let view = cx.weak_entity();
-        let category_select = quietpro::Dropdown::with_shared_options(
-            "classify",
-            format!("{} ･ {}", tr("native.export.field.category"), a.name),
-            category_options.clone(),
-            selected_category,
-            c,
-            move |index, _, cx| {
-                let _ = view.update(cx, |t, cx| {
-                    let mut rule = t
-                        .pending
-                        .get(&category_action.key)
-                        .unwrap_or(&category_action)
-                        .clone();
-                    if rule.category != category_ids[index] {
-                        rule.category = category_ids[index].clone();
-                        t.pending.insert(rule.key.clone(), rule);
-                        cx.notify();
-                    }
-                });
-            },
-        )
-        .disabled(self.busy)
-        .trigger_size(ControlSize::Medium)
-        .value_typography(px(12.), FontWeight::MEDIUM)
-        .selected_option_color(c.text);
         let name_action = draft.clone();
         let color_action = draft.clone();
         let default_color = if let Some(color) = self
@@ -864,11 +701,8 @@ impl Classification {
             .and_then(|r| r.color)
         {
             rgb(color)
-        } else if a.category == "other" {
-            rgb(patina_activity_model::default_app_color(&a.identity))
         } else {
-            color_picker::parse_hex(&self.category_color(&a.category))
-                .unwrap_or_else(|| rgb(patina_activity_model::default_app_color(&a.identity)))
+            rgb(patina_activity_model::default_app_color(&a.identity))
         };
         let display_color = color_picker::parse_hex(&a.color).unwrap_or(default_color);
         let track = draft.clone();
@@ -1165,7 +999,6 @@ impl Classification {
                     .flex_col()
                     .items_end()
                     .gap(px(4.))
-                    .child(category_select)
                     .child(buttons),
             )
     }

@@ -17,8 +17,7 @@ mod engine;
     reason = "shared native probes include full application diagnostics"
 )]
 mod platform;
-pub use data::classification_deletion::Impact as DeletionImpact;
-pub use domain::classification::default_category_color;
+pub use data::app_deletion::Impact as DeletionImpact;
 pub use patina_i18n::{format_text, localized_data, text, Locale};
 
 pub use domain::settings::{CloseBehavior, DesktopBehaviorSettings, RemoteStatusBridgeSettings};
@@ -36,19 +35,17 @@ pub use recent::Recent;
 pub use recording::services::{ensure_machine_id, ActivityBridges};
 pub use recording::storage::{prepare_database_for_startup, StorageOperations, StorageRequest};
 pub use recording::{
-    classification::Classification, error::ActivityError, maintenance::ActivityMaintenance,
+    app_management::AppManagement, error::ActivityError, maintenance::ActivityMaintenance,
     preferences::Preferences, queries::ActivityQueries,
 };
 
-pub use today::{AppEdit, AppUsage, CategoryUsage, DaySummary};
+pub use today::{AppEdit, AppUsage, DaySummary};
 
 pub use history::{HistoryDay, HistoryRecord};
 
-pub use analysis::{Series, SeriesKind, Trends};
+pub use analysis::{Series, Trends};
 
-pub use recording::classification_rules::{
-    AppLinkEdit, AppRule, CategoryEdit, ClassificationRules,
-};
+pub use recording::app_rules::{AppLinkEdit, AppRule, AppRules};
 pub use recording::preferences::{load_preferences as load_app_preferences, AppPreferences, Theme};
 
 #[cfg(debug_assertions)]

@@ -1,5 +1,5 @@
 use crate::data::repositories::{
-    app_links::APP_LINK_PREFIX, classification_settings::APP_OVERRIDE_KEY_PREFIX,
+    app_links::APP_LINK_PREFIX, app_rule_settings::APP_OVERRIDE_KEY_PREFIX,
     icon_cache::acquire_icon_cache_maintenance,
 };
 use crate::domain::tracking::resolve_app_override_executable;

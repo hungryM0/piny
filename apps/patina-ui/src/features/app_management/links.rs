@@ -69,7 +69,7 @@ pub(super) fn main_member_row(
     ))
 }
 
-impl Classification {
+impl AppManagement {
     pub(super) fn matches_card(&self, card: &Card, query: &str) -> bool {
         query.is_empty()
             || card.matches_query(query)

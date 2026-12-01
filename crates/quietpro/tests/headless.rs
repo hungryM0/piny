@@ -99,7 +99,7 @@ impl Render for SegmentedOptions {
             .items_start()
             .child(quietpro::segmented_with_medium_labels(
                 ("mode", "Mode".into()),
-                ["Apps", "Categories"]
+                ["Day", "Week"]
                     .into_iter()
                     .enumerate()
                     .map(|(i, name)| (i, name.to_owned(), None, cx.focus_handle())),
@@ -144,8 +144,8 @@ impl Render for DistributionRows {
         let colors = Palette::from(window.appearance());
         let rows = [
             ("app", quietpro::UNFRAMED_APP_ICON_SIZE, "1h 42m", 0.54),
-            ("category", quietpro::LEGEND_DOT_SIZE, "45m", 0.08),
-            ("web", quietpro::UNFRAMED_APP_ICON_SIZE, "45m", 1.0),
+            ("without-icon", quietpro::LEGEND_DOT_SIZE, "45m", 0.08),
+            ("other-app", quietpro::UNFRAMED_APP_ICON_SIZE, "45m", 1.0),
         ];
         div()
             .w(px(320.))
@@ -170,7 +170,7 @@ impl Render for DistributionRows {
 }
 
 #[gpui_kit::test]
-fn distribution_modes_align_labels_values_and_tracks(cx: &mut TestAppContext) {
+fn distribution_rows_align_labels_values_and_tracks(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (handle, _) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
@@ -193,12 +193,12 @@ fn distribution_modes_align_labels_values_and_tracks(cx: &mut TestAppContext) {
             )
         };
         let app = columns("app");
-        assert_eq!(columns("category"), app);
-        assert_eq!(columns("web"), app);
-        let short = window.within("category").find("value").bounds();
-        let long = window.within("web").find("value").bounds();
+        assert_eq!(columns("without-icon"), app);
+        assert_eq!(columns("other-app"), app);
+        let short = window.within("without-icon").find("value").bounds();
+        let long = window.within("app").find("value").bounds();
         assert!(short.size.width < long.size.width);
-        let dot = window.within("category").find("mark").bounds();
+        let dot = window.within("without-icon").find("mark").bounds();
         assert_eq!(dot.size.width, px(quietpro::LEGEND_DOT_SIZE));
         assert_eq!(dot.size.height, dot.size.width);
     })

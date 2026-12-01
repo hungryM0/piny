@@ -1,5 +1,5 @@
 pub(crate) mod about;
-pub(crate) mod classification;
+pub(crate) mod app_management;
 pub(crate) mod data;
 pub(crate) mod format;
 pub(crate) mod history;

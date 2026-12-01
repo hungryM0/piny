@@ -149,7 +149,7 @@ impl History {
                     stamp(end, "%H:%M:%S")
                 );
                 let color = quietpro::activity_display_color(
-                    self.source_color(day, &record.key, false),
+                    self.source_color(day, &record.key),
                     colors.canvas,
                     self.client.dark(win),
                 );

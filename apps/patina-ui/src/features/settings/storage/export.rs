@@ -41,7 +41,6 @@ fn defaults(format: &str) -> Vec<String> {
             .iter()
             .copied()
             .chain([
-                "category_id",
                 "local_date",
                 "local_week",
                 "local_month",
@@ -58,7 +57,6 @@ fn defaults(format: &str) -> Vec<String> {
             "duration_minutes",
             "record_type",
             "source_name",
-            "category",
             "window_title",
             "page_title",
             "url",

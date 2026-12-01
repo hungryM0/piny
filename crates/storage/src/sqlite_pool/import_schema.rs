@@ -35,7 +35,6 @@ const SHARED_REQUIREMENTS: &[SchemaRequirement] = &[
             "exe_name",
             "bucket_start_time",
             "duration",
-            "source_category",
             "source_path",
         ],
         &[
@@ -70,7 +69,6 @@ const ISOLATED_EXACT_REQUIREMENT: SchemaRequirement = (
         "start_time",
         "end_time",
         "duration",
-        "source_category",
         "source_path",
     ],
     &[
@@ -96,12 +94,66 @@ pub async fn has_import_data_v6_schema(pool: &Pool<Sqlite>) -> Result<bool, Stri
 }
 
 pub async fn has_import_data_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
-    Ok(requirements_ready(pool, SHARED_REQUIREMENTS).await?
-        && requirement_ready(pool, ISOLATED_EXACT_REQUIREMENT).await?
-        && foreign_keys_match(pool, "import_exact_sessions", &[BATCH_CASCADE_FOREIGN_KEY]).await?
-        && foreign_keys_match(pool, "import_time_buckets", &[BATCH_CASCADE_FOREIGN_KEY]).await?
-        && !table_exists(pool, "import_exact_records").await?
-        && !table_exists(pool, "import_exact_migration_guard").await?)
+    if !has_isolated_import_tables(pool).await? {
+        return Ok(false);
+    }
+    for (table, _, indexes) in isolated_requirements() {
+        for index in indexes {
+            if !table_has_index(pool, table, index).await? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn isolated_requirements() -> impl Iterator<Item = SchemaRequirement> {
+    SHARED_REQUIREMENTS
+        .iter()
+        .copied()
+        .chain([ISOLATED_EXACT_REQUIREMENT])
+}
+
+async fn has_isolated_import_tables(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    for (table, columns, _) in isolated_requirements() {
+        if !table_has_columns(pool, table, columns).await? {
+            return Ok(false);
+        }
+    }
+
+    Ok(
+        foreign_keys_match(pool, "import_exact_sessions", &[BATCH_CASCADE_FOREIGN_KEY]).await?
+            && foreign_keys_match(pool, "import_time_buckets", &[BATCH_CASCADE_FOREIGN_KEY])
+                .await?
+            && !table_exists(pool, "import_exact_records").await?
+            && !table_exists(pool, "import_exact_migration_guard").await?,
+    )
+}
+
+pub(super) async fn repair_isolated_import_indexes(pool: &Pool<Sqlite>) -> Result<(), String> {
+    if !has_isolated_import_tables(pool).await? {
+        return Ok(());
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| format!("failed to start import index repair: {error}"))?;
+    sqlx::raw_sql(
+        "CREATE INDEX IF NOT EXISTS idx_import_batches_imported_at ON import_batches(imported_at, id);
+         CREATE INDEX IF NOT EXISTS idx_import_time_buckets_time ON import_time_buckets(bucket_start_time, duration);
+         CREATE INDEX IF NOT EXISTS idx_import_time_buckets_exe_time ON import_time_buckets(exe_name COLLATE NOCASE, bucket_start_time);
+         CREATE INDEX IF NOT EXISTS idx_import_time_buckets_batch ON import_time_buckets(batch_id, id);
+         CREATE INDEX IF NOT EXISTS idx_import_exact_sessions_time ON import_exact_sessions(start_time, end_time);
+         CREATE INDEX IF NOT EXISTS idx_import_exact_sessions_exe_time ON import_exact_sessions(exe_name COLLATE NOCASE, start_time, end_time);
+         CREATE INDEX IF NOT EXISTS idx_import_exact_sessions_batch ON import_exact_sessions(batch_id, id);",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| format!("failed to repair import indexes: {error}"))?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("failed to commit import index repair: {error}"))
 }
 
 async fn requirements_ready(

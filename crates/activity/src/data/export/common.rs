@@ -1,5 +1,5 @@
-use crate::data::repositories::classification_settings::load_classification_snapshot;
-use crate::domain::classification::ClassificationSnapshot;
+use crate::data::repositories::app_settings::load_language_setting;
+use crate::Locale;
 use chrono::{DateTime, Datelike, Timelike};
 use sqlx::{Pool, Sqlite};
 use std::collections::HashSet;
@@ -71,8 +71,6 @@ pub fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
     }
 }
 
-pub type ExportClassification = ClassificationSnapshot;
-
 pub type AnonymousExportRow =
     crate::data::repositories::anonymous_activity::AnonymousActivityRecord;
 
@@ -101,28 +99,23 @@ pub async fn load_anonymous_activity(
 pub fn anonymous_field_value(
     field: &str,
     row: &AnonymousExportRow,
-    classification: &ExportClassification,
+    locale: Locale,
 ) -> Option<String> {
-    anonymous_value(field, row, classification).map(|value| value.into_text(false))
+    anonymous_value(field, row, locale).map(|value| value.into_text(false))
 }
 
-fn anonymous_value(
-    field: &str,
-    row: &AnonymousExportRow,
-    classification: &ExportClassification,
-) -> Option<ExportValue> {
+fn anonymous_value(field: &str, row: &AnonymousExportRow, locale: Locale) -> Option<ExportValue> {
     use ExportValue::{Integer, Minutes, Plain};
 
     let end = row.end_time.unwrap_or(row.observed_until);
     let duration = (end - row.start_time).max(0);
     Some(match field {
         "record_type" => Plain("anonymous".into()),
-        "category_id" | "source_key" => Plain("anonymous".into()),
-        "category" | "source_name" => Plain(crate::domain::localization::text(
-            crate::domain::localization::Locale::from_tag(Some(classification.language())),
+        "source_key" => Plain("anonymous".into()),
+        "source_name" => Plain(crate::domain::localization::text(
+            locale,
             "native.export.anonymousActivity",
         )),
-        "category_color" => Plain("#8F98A8".into()),
         "start_time" => Plain(ms_to_datetime_str(row.start_time)),
         "end_time" => Plain(ms_to_datetime_str(end)),
         "duration_ms" => Integer(duration),
@@ -136,10 +129,11 @@ fn anonymous_value(
     })
 }
 
-pub async fn load_export_classification(
-    pool: &Pool<Sqlite>,
-) -> Result<ExportClassification, String> {
-    load_classification_snapshot(pool).await
+pub async fn load_export_locale(pool: &Pool<Sqlite>) -> Result<Locale, String> {
+    let language = load_language_setting(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Locale::from_tag(language.as_deref()))
 }
 
 pub fn validate_time_range(start_time: Option<i64>, end_time: Option<i64>) -> Result<(), String> {
@@ -300,7 +294,6 @@ pub(super) fn field_type(name: &str) -> ExportFieldType {
 
 pub(super) enum ExportValue {
     Text(String),
-    Label(String),
     Plain(String),
     Integer(i64),
     Minutes(i64),
@@ -309,7 +302,7 @@ pub(super) enum ExportValue {
 impl ExportValue {
     pub(super) fn into_text(self, round_minutes: bool) -> String {
         match self {
-            Self::Text(value) | Self::Label(value) | Self::Plain(value) => value,
+            Self::Text(value) | Self::Plain(value) => value,
             Self::Integer(value) => value.to_string(),
             Self::Minutes(value) if round_minutes => format!("{:.3}", value as f64 / 60_000.0),
             Self::Minutes(value) => (value as f64 / 60_000.0).to_string(),
@@ -338,30 +331,14 @@ impl ExportRow<'_> {
         self.timing().2
     }
 
-    pub(super) fn value(
-        &self,
-        field: &str,
-        classification: &ExportClassification,
-    ) -> Option<ExportValue> {
-        use ExportValue::{Integer, Label, Minutes, Plain, Text};
+    pub(super) fn value(&self, field: &str, locale: Locale) -> Option<ExportValue> {
+        use ExportValue::{Integer, Minutes, Plain, Text};
 
         if let Self::Anonymous(row) = self {
-            return anonymous_value(field, row, classification);
+            return anonymous_value(field, row, locale);
         }
         let (start, end, duration) = self.timing();
         Some(match field {
-            "category" | "category_id" | "category_color" => {
-                let category = match self {
-                    Self::Session(row) => classification.resolve_session_category(&row.exe_name),
-
-                    Self::Anonymous(_) => unreachable!(),
-                };
-                Label(match field {
-                    "category_id" => category.id,
-                    "category_color" => category.color,
-                    _ => category.label,
-                })
-            }
             "start_time" => Plain(ms_to_datetime_str(start)),
             "end_time" => Plain(ms_to_datetime_str(end?)),
             "duration_ms" => Integer(duration?),

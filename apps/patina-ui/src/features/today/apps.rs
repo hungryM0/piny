@@ -226,13 +226,7 @@ impl Today {
                                     .truncate(),
                             )
                         },
-                    )
-                    .when(!app.anonymous && app.category == "other", |s| {
-                        s.child(regular_caption(
-                            self.label("mapping.quickUnclassified"),
-                            colors,
-                        ))
-                    }),
+                    ),
             )
             .child(
                 div()
@@ -267,7 +261,6 @@ impl Today {
         &self,
         popup: &Popup,
         app: &AppUsage,
-        data: &DaySummary,
         colors: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -287,7 +280,7 @@ impl Today {
             )
             .into_any_element();
         }
-        if let Some(menu) = self.context_menu(popup, app, data, colors, window, cx) {
+        if let Some(menu) = self.context_menu(popup, app, colors, window, cx) {
             return menu.into_any_element();
         }
         let measure = |label: &str, size: f32, weight| {

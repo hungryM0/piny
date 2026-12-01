@@ -10,7 +10,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use patina_activity_model::{SeriesKind, Trends, text};
+use patina_activity_model::{Trends, text};
 use patina_desktop_protocol::MainNavigation;
 use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, page_title_row};
 use std::{
@@ -48,23 +48,20 @@ pub(crate) struct DataPage {
     overview_year: Option<i32>,
     heat_focus: std::cell::RefCell<HashMap<&'static str, heatmap::HeatmapFocus>>,
     weekly: bool,
-    mode_focus: [FocusHandle; 2],
     heatmap_mode_focus: [FocusHandle; 2],
     range_picker: Option<RangePicker>,
     ranges: [RangeControl; 2],
 
-    data_kind: SeriesKind,
     read: Option<(snapshot::PanelRequest, Task<()>)>,
     error: bool,
     selected: BTreeSet<String>,
-    selections: [BTreeSet<String>; 2],
     selection_notice: bool,
     rank_scroll: UniformListScrollHandle,
     viewport_height: Pixels,
     trend_heat_year: Option<i32>,
     trend_heat_weekly: bool,
     trend_heat_mode_focus: [FocusHandle; 2],
-    searches: [Entity<InputState>; 2],
+    search: Entity<InputState>,
     detail: Option<Entity<History>>,
     detail_focus: FocusHandle,
     detail_trigger: Option<FocusHandle>,
@@ -73,15 +70,10 @@ impl EventEmitter<OpenHistoryDay> for DataPage {}
 
 impl DataPage {
     fn select_view(&mut self, detailed: bool, cx: &mut Context<Self>) {
-        self.select_panel(detailed, self.client.navigation.get().data_kind, cx);
-    }
-
-    fn select_panel(&mut self, detailed: bool, kind: SeriesKind, cx: &mut Context<Self>) {
         let current = self.client.navigation.get();
-        if current.data_detailed != detailed || current.data_kind != kind {
+        if current.data_detailed != detailed {
             self.client.remember_navigation(MainNavigation {
                 data_detailed: detailed,
-                data_kind: kind,
                 ..current
             });
         }
@@ -134,7 +126,7 @@ impl DataPage {
     ) -> Self {
         cx.on_release(|page, cx| page.release_frame(&HashMap::new(), cx))
             .detach();
-        let searches = std::array::from_fn(|_| {
+        let search = {
             let search = cx.new(|cx| InputState::new(win, cx));
             cx.subscribe(&search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Focus | InputEvent::Blur) {
@@ -144,7 +136,7 @@ impl DataPage {
             .detach();
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
             search
-        });
+        };
         let mut this = Self {
             quick_edit: None,
             client,
@@ -155,22 +147,19 @@ impl DataPage {
             overview_year: None,
             heat_focus: Default::default(),
             weekly: false,
-            mode_focus: std::array::from_fn(|_| cx.focus_handle()),
             heatmap_mode_focus: std::array::from_fn(|_| cx.focus_handle()),
             range_picker: None,
             ranges: std::array::from_fn(|_| RangeControl::new(cx)),
-            data_kind: SeriesKind::App,
             read: None,
             error: false,
             selected: BTreeSet::new(),
-            selections: Default::default(),
             selection_notice: false,
             rank_scroll: UniformListScrollHandle::new(),
             viewport_height: win.viewport_size().height,
             trend_heat_year: None,
             trend_heat_weekly: false,
             trend_heat_mode_focus: std::array::from_fn(|_| cx.focus_handle()),
-            searches,
+            search,
             detail: None,
             detail_focus: cx.focus_handle(),
             detail_trigger: None,
@@ -488,31 +477,6 @@ impl Render for DataPage {
             page_title_row(tr("data.title"), quietpro::Icon::ChartSpline, colors)
                 .child(view_switch),
         );
-        let mode_options = [
-            (SeriesKind::App, "data.destinationApp"),
-            (SeriesKind::Category, "data.destinationCategory"),
-        ];
-        let view = cx.weak_entity();
-        let modes = quietpro::segmented_with_medium_labels(
-            ("destination-mode", tr("data.destinationMode")),
-            std::array::from_fn::<_, 2, _>(|i| {
-                let (kind, key) = mode_options[i];
-                (kind, tr(key), None, self.mode_focus[i].clone())
-            }),
-            quietpro::SegmentSelection {
-                displayed: self.data_kind,
-                requested: self.client.navigation.get().data_kind,
-            },
-            true,
-            colors,
-            quietpro::ControlSize::Medium,
-            move |kind, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.select_panel(true, kind, cx);
-                });
-            },
-        );
-
         if self.error {
             page = page.child(label(tr("destinationDetail.dayError"))).child({
                 let accessible_name = tr("common.retry");
@@ -525,7 +489,7 @@ impl Render for DataPage {
             return page;
         }
         let panel = if detailed {
-            self.trend_panel(modes, colors, win, cx)
+            self.trend_panel(colors, win, cx)
         } else {
             self.overview_panel(colors, win, cx)
         };

@@ -126,12 +126,6 @@ impl Client {
         self.navigation.set(navigation);
         let _ = self.tx.send(FromWindow::Navigation(navigation));
     }
-    pub(crate) fn set_hourly_by_category(&self, hourly_by_category: bool) {
-        self.remember_navigation(MainNavigation {
-            hourly_by_category,
-            ..self.navigation.get()
-        });
-    }
     pub(crate) fn close_main(&self, window: &mut gpui_kit::Window) {
         let _ = self.tx.send(FromWindow::MainClosed);
         window.remove_window();

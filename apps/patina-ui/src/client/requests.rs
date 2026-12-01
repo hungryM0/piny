@@ -12,9 +12,8 @@ impl Client {
     pub(crate) fn trends(
         &self,
         range: Option<(i64, i64)>,
-        kind: patina_activity_model::SeriesKind,
     ) -> impl Future<Output = Result<patina_activity_model::Trends, RequestError>> + 'static {
-        self.request(WindowRequest::Trends(range, kind))
+        self.request(WindowRequest::Trends(range))
     }
     pub(crate) fn history(
         &self,
@@ -75,22 +74,17 @@ impl Client {
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
         self.request(WindowRequest::OpenExternal(url))
     }
-    pub(crate) fn load_classification_rules(
+    pub(crate) fn load_app_rules(
         &self,
-    ) -> impl Future<Output = Result<model::ClassificationRules, RequestError>> + 'static {
+    ) -> impl Future<Output = Result<model::AppRules, RequestError>> + 'static {
         self.request(WindowRequest::Rules)
     }
-    pub(crate) fn save_classification_rules(
+    pub(crate) fn save_app_rules(
         &self,
         app_rules: Vec<model::AppRule>,
         app_links: Vec<model::AppLinkEdit>,
-        category_edits: Vec<model::CategoryEdit>,
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
-        self.request(WindowRequest::SaveRules(
-            app_rules,
-            app_links,
-            category_edits,
-        ))
+        self.request(WindowRequest::SaveRules(app_rules, app_links))
     }
     pub(crate) fn delete_application(
         &self,
@@ -121,12 +115,6 @@ impl Client {
         next: model::AppPreferences,
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
         self.request(WindowRequest::SavePreferences(old, Box::new(next)))
-    }
-    pub(crate) fn history_modes(
-        &self,
-        modes: Option<[u8; 2]>,
-    ) -> impl Future<Output = Result<[u8; 2], RequestError>> + 'static {
-        self.request(WindowRequest::HistoryModes(modes))
     }
     pub(crate) fn zoom(
         &self,

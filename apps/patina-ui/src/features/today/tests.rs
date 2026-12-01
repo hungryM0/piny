@@ -32,15 +32,12 @@ fn summary() -> DaySummary {
         apps: vec![AppUsage {
             key: "editor.exe".into(),
             name: "Editor".into(),
-            category: "other".into(),
             color: 0x4285aa,
             custom_color: None,
             anonymous: false,
             hourly_duration_ms: [0; 24],
             duration_ms: 60_000,
         }],
-        categories: vec![],
-        category_choices: vec![],
         total_duration_ms: 60_000,
         yesterday_duration_ms: 0,
         refresh_seconds: 60,
@@ -253,10 +250,6 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     let initial = bounds(cx, false);
     assert!(initial[4].size.height > px(0.));
     cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes([0; 2]),
-    );
     cx.run_until_parked();
     client.test_answer(
         request(|r| matches!(r, WindowRequest::DetailZoom(None))),
@@ -274,10 +267,6 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     cx.update_window(handle, |_, win, cx| win.click("detail-retry", cx))
         .unwrap();
     cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes([0; 2]),
-    );
     cx.run_until_parked();
     client.test_answer(
         request(|r| matches!(r, WindowRequest::History { .. })),
@@ -291,8 +280,6 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
             colors: Default::default(),
             custom_colors: Default::default(),
             hours: [0; 24],
-            category_hours: Default::default(),
-            categories: vec![],
         }),
     );
     cx.run_until_parked();

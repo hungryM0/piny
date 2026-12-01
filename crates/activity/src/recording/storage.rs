@@ -6,7 +6,6 @@ use crate::data::{
 use patina_activity_model::views::storage::{
     DavAccount, MovePreview, RestorePreview, StorageInfo, StorageReply,
 };
-use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::{
     path::{Path, PathBuf},
@@ -225,7 +224,7 @@ impl Storage {
                         "Today",
                         "History",
                         "Data",
-                        "Classification",
+                        "AppManagement",
                         "Settings",
                         "About",
                         "",
@@ -333,15 +332,9 @@ impl Storage {
                 StorageReply::Csv(import::preview::preview_in_pool(pool, path).await?)
             }
             Import { path, fingerprint } => {
-                let mut parsed =
-                    import::prepared::prepare_canonical_import(path, fingerprint, vec![]).await?;
+                let parsed = import::prepared::prepare_canonical_import(path, fingerprint).await?;
                 let _lock = host.projection().transition.lock().await;
-                let candidates =
-                    import::preview::collect_category_candidates(&parsed.parsed.records);
-                parsed.classification_mutations = import_categories(pool, candidates).await?;
                 let report = import::prepared::commit_in_pool(pool, parsed).await?;
-                host.titles().invalidate_app_overrides();
-                host.projection().note_tracking_policy_change();
                 host.notify();
                 StorageReply::Imported(report)
             }
@@ -495,94 +488,4 @@ impl Storage {
         };
         Ok(value)
     }
-}
-
-async fn import_categories(
-    pool: &SqlitePool,
-    candidates: Vec<import::model::ImportCategoryCandidateDto>,
-) -> Result<
-    Vec<crate::data::repositories::classification_settings::ClassificationSettingMutation>,
-    String,
-> {
-    use crate::data::repositories::classification_settings::{
-        load_classification_snapshot, ClassificationSettingMutation as Change,
-    };
-    let catalog = load_classification_snapshot(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut labels = std::collections::HashMap::new();
-    for c in catalog.available_categories() {
-        labels.insert(c.label.to_lowercase(), c.id.clone());
-        labels.insert(c.id.to_lowercase(), c.id);
-    }
-    for (label, id) in [
-        ("开发", "development"),
-        ("开发编码", "development"),
-        ("dev", "development"),
-        ("办公", "office"),
-        ("浏览器", "browser"),
-        ("通讯", "communication"),
-        ("chat", "communication"),
-        ("视频", "video"),
-        ("音乐", "music"),
-        ("游戏", "game"),
-        ("设计", "design"),
-        ("工具", "utility"),
-        ("tools", "utility"),
-        ("未分类", "other"),
-        ("其他", "other"),
-    ] {
-        if catalog.resolve_category_by_id(id).is_some() {
-            labels.entry(label.to_owned()).or_insert_with(|| id.into());
-        }
-    }
-    let mut changes = vec![];
-    let now = crate::platform::clock::unix_timestamp_millis_i64();
-    for entry in candidates {
-        let owner = catalog.app_owner(&entry.exe_name);
-        if owner.is_empty() {
-            continue;
-        }
-        let mut ids = vec![];
-        for name in entry.categories {
-            let id = labels.entry(name.to_lowercase()).or_insert_with(|| {
-                let id = format!("custom:category_{}", uuid::Uuid::new_v4().simple());
-                changes.push(Change {
-                    key: format!("__custom_category::{id}"),
-                    value: Some(now.to_string()),
-                });
-                changes.push(Change {
-                    key: format!("__category_label_override::{id}"),
-                    value: Some(name),
-                });
-                id
-            });
-            ids.push(id.clone());
-        }
-        if let [id] = ids.as_slice() {
-            if id == "other" {
-                continue;
-            }
-            let key = format!("__app_override::{owner}");
-            let current: Option<String> =
-                sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
-                    .bind(&key)
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            let mut value: Value = match current {
-                Some(raw) => serde_json::from_str(&raw).map_err(|e| e.to_string())?,
-                None => json!({}),
-            };
-            if value.is_object() && value["category"].as_str().is_none_or(str::is_empty) {
-                value["category"] = json!(id);
-                value["updatedAt"] = json!(now);
-                changes.push(Change {
-                    key,
-                    value: Some(value.to_string()),
-                });
-            }
-        }
-    }
-    Ok(changes)
 }

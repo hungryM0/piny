@@ -5,7 +5,6 @@ pub(super) struct Card {
     pub key: String,
     pub identity: String,
     pub name: String,
-    pub category: String,
     pub color: String,
     pub track: bool,
     pub titles: bool,
@@ -18,7 +17,6 @@ impl From<AppRule> for Card {
             key: format!("app:{}", rule.exe),
             identity: rule.exe.clone(),
             name: rule.name.clone(),
-            category: rule.category.clone(),
             color: rule.color.clone(),
             track: rule.track,
             titles: rule.titles,
@@ -34,7 +32,6 @@ impl Card {
         AppRule {
             exe: self.identity.clone(),
             name: self.name.clone(),
-            category: self.category.clone(),
             color: self.color.clone(),
             track: self.track,
             titles: self.titles,

@@ -18,7 +18,7 @@ fn invalid(message: impl Into<String>) -> SqliteOperationError {
 
 fn valid_identity(key: &str) -> bool {
     !key.is_empty()
-        && crate::domain::classification::canonical_exe(key) == key
+        && crate::domain::app_management::canonical_exe(key) == key
         && !key.chars().any(char::is_control)
         && key.len() + APP_LINK_PREFIX.len() <= 256
 }
@@ -95,18 +95,14 @@ pub async fn validate_in_tx(tx: &mut Transaction<'_, Sqlite>) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::repositories::classification_settings::{
-        commit_classification_setting_mutations, ClassificationSettingMutation,
+    use crate::data::repositories::app_rule_settings::{
+        commit_app_rule_mutations, AppRuleMutation,
     };
     use crate::domain::backup::BackupSetting;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    fn change(
-        member: &str,
-        parent: Option<&str>,
-        previous: Option<&str>,
-    ) -> ClassificationSettingMutation {
-        ClassificationSettingMutation {
+    fn change(member: &str, parent: Option<&str>, previous: Option<&str>) -> AppRuleMutation {
+        AppRuleMutation {
             key: format!("{APP_LINK_PREFIX}{member}"),
             value: Some(serde_json::json!({"parent":parent,"previous":previous}).to_string()),
         }
@@ -124,19 +120,16 @@ mod tests {
             .await
             .unwrap();
         let initial = change("b.exe", Some("a.exe"), None);
-        commit_classification_setting_mutations(&pool, std::slice::from_ref(&initial))
+        commit_app_rule_mutations(&pool, std::slice::from_ref(&initial))
             .await
             .unwrap();
-        commit_classification_setting_mutations(&pool, &[initial])
-            .await
-            .unwrap();
-        assert!(commit_classification_setting_mutations(
-            &pool,
-            &[change("b.exe", Some("c.exe"), None)]
-        )
-        .await
-        .is_err());
-        assert!(commit_classification_setting_mutations(
+        commit_app_rule_mutations(&pool, &[initial]).await.unwrap();
+        assert!(
+            commit_app_rule_mutations(&pool, &[change("b.exe", Some("c.exe"), None)])
+                .await
+                .is_err()
+        );
+        assert!(commit_app_rule_mutations(
             &pool,
             &[
                 change("c.exe", Some("d.exe"), None),
@@ -183,7 +176,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(parent, "a.exe");
-        commit_classification_setting_mutations(&pool, &[change("b.exe", None, Some("a.exe"))])
+        commit_app_rule_mutations(&pool, &[change("b.exe", None, Some("a.exe"))])
             .await
             .unwrap();
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings")

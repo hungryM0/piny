@@ -7,7 +7,7 @@ mod tray;
 mod window_process;
 
 use patina_activity::{
-    ActivityBridges, ActivityMaintenance, ActivityQueries, Classification, Preferences, Recorder,
+    ActivityBridges, ActivityMaintenance, ActivityQueries, AppManagement, Preferences, Recorder,
     RecordingSignals, StorageOperations,
 };
 use std::{
@@ -332,7 +332,7 @@ pub fn launch(
         runtime.handle().clone(),
         ActivityQueries::new(pool.clone()),
     );
-    let classification = Classification::with_recording(pool.clone(), signals);
+    let app_management = AppManagement::with_recording(pool.clone(), signals);
     let behavior = initial.desktop;
     let silent = actions.is_empty() && behavior.start_minimized;
     if actions.is_empty() && !silent {
@@ -358,7 +358,7 @@ pub fn launch(
             revision,
             requests::DesktopRequests {
                 queries,
-                classification,
+                app_management,
                 preferences,
                 storage,
                 recording,

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct DisplayDay {
     pub day: HistoryDay,
-    overview: [std::cell::OnceCell<Vec<HistoryRecord>>; 2],
+    overview: std::cell::OnceCell<Vec<HistoryRecord>>,
 }
 
 impl From<HistoryDay> for DisplayDay {
@@ -26,8 +26,8 @@ impl std::ops::Deref for DisplayDay {
 }
 
 impl DisplayDay {
-    pub(super) fn overview(&self, categories: bool) -> &[HistoryRecord] {
-        self.overview[usize::from(categories)].get_or_init(|| self.dominant_records(categories))
+    pub(super) fn overview(&self) -> &[HistoryRecord] {
+        self.overview.get_or_init(|| self.dominant_records())
     }
 }
 
@@ -69,19 +69,19 @@ struct Lane {
     records: Vec<HistoryRecord>,
 }
 
-fn lanes(day: &HistoryDay, left: i64, right: i64, categories: bool) -> Vec<Lane> {
+fn lanes(day: &HistoryDay, left: i64, right: i64) -> Vec<Lane> {
     let mut by_key = BTreeMap::<&str, Vec<&HistoryRecord>>::new();
     for r in &day.records {
         if r.end.min(right) <= r.start.max(left) {
             continue;
         }
-        let key = if categories { &r.category } else { &r.key };
+        let key = &r.key;
         by_key.entry(key).or_default().push(r);
     }
     let mut lanes: Vec<_> = by_key
         .into_iter()
         .map(|(key, fragments)| {
-            let name = if categories { key } else { &fragments[0].name }.to_owned();
+            let name = fragments[0].name.clone();
             let records = merged_lane_records(fragments, (left, right), day.timeline_merge_gap_ms);
             Lane {
                 key: key.to_owned(),
@@ -195,7 +195,6 @@ fn track<'a>(
     records: impl Iterator<Item = &'a HistoryRecord>,
     source_color: impl Fn(&str) -> u32,
     range: (i64, i64),
-    categories: bool,
     colors: Palette,
     dark: bool,
     segment_inset: f32,
@@ -224,11 +223,11 @@ fn track<'a>(
         if b <= a {
             continue;
         }
-        let key = if categories { &r.category } else { &r.key };
+        let key = &r.key;
         let color = activity_display_color(source_color(key), colors.canvas, dark);
         let description = format!(
             "{} ･ {}–{} ･ {}",
-            if categories { &r.category } else { &r.name },
+            r.name,
             stamp(a, "%H:%M:%S"),
             stamp(b, "%H:%M:%S"),
             duration(r.group_duration.min(b - a))
@@ -257,7 +256,7 @@ fn track<'a>(
 impl History {
     pub(super) fn reset_zoom_position(&mut self) {
         use chrono::TimeZone;
-        if let Some(day) = self.timeline_data() {
+        if let Some(day) = self.data.as_ref() {
             let now = Local::now();
             let date = Local
                 .timestamp_millis_opt(day.start)
@@ -274,7 +273,7 @@ impl History {
     }
 
     pub(super) fn prepare_zoom(&mut self, cx: &mut Context<Self>) {
-        let Some(day) = self.timeline_data() else {
+        let Some(day) = self.data.as_ref() else {
             return;
         };
         let max = (day.end - day.start) as f32 / HOUR as f32;
@@ -421,7 +420,7 @@ impl History {
             });
         };
         let (left, right) = self.viewport(day);
-        let lanes = lanes(day, left, right, self.timeline_categories);
+        let lanes = lanes(day, left, right);
         if lanes.is_empty() {
             return rows.items_center().justify_center().child(
                 label(text(
@@ -434,7 +433,7 @@ impl History {
         }
         let count = lanes.len();
         let render = cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-            let Some(day) = this.timeline_data() else {
+            let Some(day) = this.data.as_ref() else {
                 return Vec::new();
             };
             range
@@ -454,17 +453,11 @@ impl History {
         dark: bool,
     ) -> Stateful<Div> {
         let (left, right) = self.viewport(day);
-        let color = activity_display_color(
-            self.source_color(day, &lane.key, self.timeline_categories),
-            colors.canvas,
-            dark,
-        );
-        let mark = if !self.timeline_categories && lane.key == "activity:anonymous" {
+        let color = activity_display_color(self.source_color(day, &lane.key), colors.canvas, dark);
+        let mark = if lane.key == "activity:anonymous" {
             crate::features::page_controls::anonymous::icon(color, lane.name.clone(), 16.)
                 .into_any_element()
-        } else if !self.timeline_categories
-            && let Some(icon) = self.icons.get(&lane.key)
-        {
+        } else if let Some(icon) = self.icons.get(&lane.key) {
             img(icon.image.clone()).size(px(16.)).into_any_element()
         } else {
             div()
@@ -501,7 +494,7 @@ impl History {
                     .child(
                         div()
                             .when_else(
-                                !self.timeline_categories && lane.key == "activity:anonymous",
+                                lane.key == "activity:anonymous",
                                 |s| {
                                     s.child(crate::features::page_controls::anonymous::name(
                                         colors.text,
@@ -516,9 +509,8 @@ impl History {
             .child(
                 track(
                     lane.records.iter(),
-                    |key| self.source_color(day, key, self.timeline_categories),
+                    |key| self.source_color(day, key),
                     (left, right),
-                    self.timeline_categories,
                     colors,
                     dark,
                     6.,
@@ -552,37 +544,29 @@ impl History {
                     .flex_none()
                     .items_center()
                     .children(
-                        self.timeline_data()
+                        self.data
+                            .as_ref()
                             .map(|day| self.zoom_controls(day, colors, win, cx)),
                     )
                     .child(div().flex_1())
                     .child(
                         self.date_controls(&self.overlay_date_trigger, colors, win, cx)
                             .mr(px(quietpro::SECTION_GROUP_GAP)),
-                    )
-                    .child(
-                        IconControl::new("zoom-mode", self.timeline_mode_label(), Icon::Tags)
-                            .with_tooltip()
-                            .action(
-                                colors,
-                                cx.listener(|this, _, _, cx| this.cycle_timeline(cx)),
-                            ),
                     ),
             )
             .when(self.calendar.is_some(), |s| {
                 s.child(self.calendar_popup(colors, win, cx))
             });
         let dark = self.client.dark(win);
-        let day = self.timeline_data();
+        let day = self.data.as_ref();
         let (overview, axis) = day
             .map(|day| {
                 let (left, right) = self.viewport(day);
-                let overview_records = day.overview(self.timeline_categories);
+                let overview_records = day.overview();
                 let overview = track(
                     overview_records.iter(),
-                    |key| self.source_color(day, key, self.timeline_categories),
+                    |key| self.source_color(day, key),
                     (left, right),
-                    self.timeline_categories,
                     colors,
                     dark,
                     8.,
@@ -636,17 +620,7 @@ impl History {
                     .child(div().h(px(48.)).flex_none().children(overview))
                     .child(div().h(px(TICK_HEIGHT)).flex_none().children(axis)),
             )
-            .child(
-                heading(text(
-                    locale,
-                    if self.timeline_categories {
-                        "history.timelineCategoryLanes"
-                    } else {
-                        "history.timelineAppLanes"
-                    },
-                ))
-                .text_size(px(14.)),
-            )
+            .child(heading(text(locale, "history.timelineAppLanes")).text_size(px(14.)))
             .child(self.zoom_lanes(day.map(|day| &day.day), colors, dark, cx))
     }
 }
@@ -721,7 +695,7 @@ impl History {
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(16.));
                 if e.modifiers.shift || d.x.abs() > d.y.abs() {
-                    if let Some(day) = this.timeline_data() {
+                    if let Some(day) = this.data.as_ref() {
                         let (left, right) = this.viewport(day);
                         let distance = if e.modifiers.shift && d.y != px(0.) {
                             d.y
@@ -755,11 +729,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn lanes_clip_visible_time_and_group_categories() {
+    fn lanes_clip_visible_time_by_app() {
         let record = |key: &str, start, end| HistoryRecord {
             key: key.into(),
             name: key.into(),
-            category: "Work".into(),
             start,
             end,
             group_duration: end - start,
@@ -781,28 +754,22 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             hours: [0; 24],
-            categories: Vec::new(),
-            category_hours: BTreeMap::new(),
         };
-        let apps = lanes(&day, HOUR, 3 * HOUR, false);
+        let apps = lanes(&day, HOUR, 3 * HOUR);
         assert_eq!(
             apps.iter()
                 .map(|l| (l.key.as_str(), l.duration))
                 .collect::<Vec<_>>(),
             vec![("a", HOUR), ("b", HOUR)]
         );
-        let categories = lanes(&day, HOUR, 3 * HOUR, true);
-        assert_eq!(categories.len(), 1);
-        assert_eq!(categories[0].duration, 2 * HOUR);
-        assert_eq!(categories[0].records.len(), 1);
-        assert!(lanes(&day, 4 * HOUR, 5 * HOUR, false).is_empty());
+        assert!(lanes(&day, 4 * HOUR, 5 * HOUR).is_empty());
         day.records = vec![
             record("a", 0, 60_000),
             record("b", 60_000, 120_000),
             record("a", 120_000, 180_000),
             record("a", 400_000, 460_000),
         ];
-        let merged = lanes(&day, 30_000, 430_000, false);
+        let merged = lanes(&day, 30_000, 430_000);
         assert_eq!(merged[0].key, "a");
         assert_eq!(merged[0].duration, 120_000);
         assert_eq!(merged[0].records.len(), 2);
@@ -813,7 +780,7 @@ mod tests {
         );
         assert_eq!(merged[0].records[1].end, 430_000);
         assert!(
-            lanes(&day, 70_000, 110_000, false)
+            lanes(&day, 70_000, 110_000)
                 .iter()
                 .all(|lane| lane.key != "a")
         );
@@ -824,7 +791,6 @@ mod tests {
         let record = |key: &str, start, end| HistoryRecord {
             key: key.into(),
             name: key.into(),
-            category: "Work".into(),
             start,
             end,
             group_duration: end - start,
@@ -841,15 +807,13 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             hours: [0; 24],
-            categories: Vec::new(),
-            category_hours: BTreeMap::new(),
             records: vec![
                 record("a", 10_000, 40_000),
                 record("b", 40_000, 60_000),
                 record("a", 60_000, 80_000),
             ],
         };
-        let result = day.dominant_records(false);
+        let result = day.dominant_records();
         assert_eq!(result.len(), 1);
         assert_eq!(
             (&*result[0].key, result[0].start, result[0].end),
@@ -860,7 +824,7 @@ mod tests {
             record("a", 0, 30_000),
             record("c", 120_000, 150_000),
         ];
-        let result = day.dominant_records(false);
+        let result = day.dominant_records();
         assert_eq!(
             result
                 .iter()
@@ -869,13 +833,12 @@ mod tests {
             vec![("a", 0, 60_000), ("c", 120_000, 150_000)]
         );
         day.timeline_merge_gap_ms = 180_000;
-        assert_eq!(day.dominant_records(true).len(), 1);
         day.records = vec![
             record("activity:anonymous", 0, 60_000),
             record("activity:anonymous", 60_000, 120_000),
         ];
         day.records[1].group_id = 1;
-        assert_eq!(day.dominant_records(false).len(), 2);
+        assert_eq!(day.dominant_records().len(), 2);
     }
 
     #[test]
@@ -899,7 +862,6 @@ mod tests {
             .map(|i| HistoryRecord {
                 key: format!("app-{}", i % 48),
                 name: format!("App {}", i % 48),
-                category: format!("category-{}", i % 5),
                 start: i * 10000,
                 end: i * 10000 + 9000,
                 group_duration: 9000,
@@ -918,18 +880,16 @@ mod tests {
             colors: Default::default(),
             custom_colors: Default::default(),
             hours: [0; 24],
-            categories: Vec::new(),
-            category_hours: Default::default(),
         };
         for cached in [false, true, true, false] {
             let view = super::DisplayDay::from(day);
             let mut samples = Vec::new();
-            for step in 0..60 {
+            for _ in 0..60 {
                 let started = std::time::Instant::now();
                 if cached {
-                    std::hint::black_box(view.overview(step >= 30));
+                    std::hint::black_box(view.overview());
                 } else {
-                    std::hint::black_box(view.dominant_records(step >= 30));
+                    std::hint::black_box(view.dominant_records());
                 }
                 samples.push(started.elapsed().as_nanos());
             }
@@ -942,6 +902,6 @@ mod tests {
         }
         let mut changed = day;
         changed.records.clear();
-        assert!(super::DisplayDay::from(changed).overview(false).is_empty());
+        assert!(super::DisplayDay::from(changed).overview().is_empty());
     }
 }

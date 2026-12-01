@@ -1,19 +1,18 @@
 use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
-        classification_settings::load_classification_snapshot_in_tx,
+        app_rule_settings::load_app_settings_snapshot_in_tx,
         sessions::read::earliest_activity_start,
     },
 };
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
-pub use patina_activity_model::views::analysis::{Series, SeriesKind, Trends};
+pub use patina_activity_model::views::analysis::{Series, Trends};
 use std::collections::BTreeMap;
 
 pub(super) async fn load(
     pool: sqlx::SqlitePool,
     range: Option<(i64, i64)>,
-    kind: SeriesKind,
     locale: crate::Locale,
 ) -> Result<Trends, String> {
     let now = unix_timestamp_millis_i64();
@@ -34,7 +33,7 @@ pub(super) async fn load(
         day = local_day_range_at(day)?.1;
     }
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_app_settings_snapshot_in_tx(&mut tx).await?;
     let mut values = BTreeMap::<String, Series>::new();
     let mut appearance = BTreeMap::new();
     let mut add = |key: String, name: String, start: i64, duration: i64| {
@@ -75,39 +74,14 @@ pub(super) async fn load(
             );
             continue;
         }
-        let Some(cat) = mapping.resolve_tracked_session_category(&r.exe_name) else {
+        let Some(app) =
+            super::timeline::TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale)
+        else {
             continue;
         };
-        let (key, name) = if kind == SeriesKind::Category {
-            appearance.insert(
-                cat.id.clone(),
-                (
-                    super::today::parse_color(&cat.color).unwrap_or(0x8f98a8),
-                    None,
-                ),
-            );
-            (cat.id, cat.label)
-        } else {
-            let key = mapping.app_owner(&r.exe_name);
-            let (custom, color) = mapping.app_appearance(&key);
-            let custom_color = color.and_then(super::today::parse_color);
-            let fallback = if cat.id == "other" {
-                crate::color::app_color(&key)
-            } else {
-                super::today::parse_color(&cat.color).unwrap_or(0x8f98a8)
-            };
-            appearance.insert(key.clone(), (fallback, custom_color));
-            let name = custom
-                .unwrap_or_else(|| {
-                    if key.eq_ignore_ascii_case(&r.exe_name) && !r.app_name.is_empty() {
-                        &r.app_name
-                    } else {
-                        key.trim_end_matches(".exe")
-                    }
-                })
-                .to_owned();
-            (key, name)
-        };
+        let key = app.key;
+        let name = app.name;
+        appearance.insert(key.clone(), (app.fallback_color, app.custom_color));
         add_span(key, name, r.start_time.max(from), r.end_time);
     }
     let mut series: Vec<_> = values.into_values().collect();

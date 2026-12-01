@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 pub const DEFAULT_EXPORT_FIELDS: &[&str] = &[
     "record_type",
-    "category",
     "start_time",
     "end_time",
     "duration_ms",
@@ -16,14 +15,12 @@ pub const DEFAULT_EXPORT_FIELDS: &[&str] = &[
 
 pub const ALL_EXPORT_FIELDS: &[&str] = &[
     "record_type",
-    "category",
     "start_time",
     "end_time",
     "duration_ms",
     "app_name",
     "exe_name",
     "window_title",
-    "category_id",
     "local_date",
     "local_week",
     "local_month",
@@ -34,7 +31,6 @@ pub const ALL_EXPORT_FIELDS: &[&str] = &[
     "source_name",
     "session_id",
     "continuity_group_start_time",
-    "category_color",
 ];
 
 #[derive(Clone, Serialize, Deserialize)]

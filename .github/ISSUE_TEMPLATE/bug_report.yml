@@ -31,7 +31,7 @@ body:
       options:
         - "Tracking accuracy or session lifecycle / 追踪准确性或会话生命周期"
         - "Dashboard, History, or Data / 今日、历史或数据页面"
-        - "App mapping or classification / 应用映射或分类"
+        - "App Management / 应用管理"
         - "Settings or desktop behavior / 设置或桌面行为"
         - "Backup, restore, or cleanup / 备份、恢复或清理"
         - "Update, installation, or startup / 更新、安装或启动"

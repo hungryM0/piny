@@ -449,7 +449,7 @@ impl History {
         let locale = self.client.locale.get();
         let record = &day.records[group.first_index];
         let anonymous = record.key == "activity:anonymous";
-        let source_color = self.source_color(day, &record.key, false);
+        let source_color = self.source_color(day, &record.key);
         let color =
             quietpro::activity_display_color(source_color, colors.panel, self.client.dark(win));
         let icon = match self.icons.get(&record.key) {
@@ -660,7 +660,6 @@ mod tests {
             group_id,
             key: "studio.exe".into(),
             name: "Studio".into(),
-            category: "Work".into(),
             start,
             end,
             group_duration: 180_000,
@@ -676,8 +675,6 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             hours: [0; 24],
-            category_hours: BTreeMap::new(),
-            categories: Vec::new(),
             records: vec![
                 record(0, 0, 120_000),
                 record(1, 120_000, 180_000),

@@ -219,32 +219,6 @@ impl Today {
             }
         }));
     }
-
-    fn save(
-        &mut self,
-        write: impl Future<Output = Result<(), patina_desktop_protocol::RequestError>> + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.writing = true;
-        self.read = None;
-        cx.notify();
-        cx.spawn_in(window, async move |view, cx| {
-            let result = write.await;
-            let _ = view.update_in(cx, |this, win, cx| {
-                this.writing = false;
-                match result {
-                    Ok(()) => this.refresh(win.is_window_active(), cx),
-                    Err(e) => {
-                        eprintln!("save Today setting: {e}");
-                        this.error = Some("mapping.quickSaveFailed");
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 impl Render for Today {
@@ -270,28 +244,6 @@ impl Render for Today {
         let width = ((f32::from(page_width) - horizontal_insets - quietpro::CARD_GAP) * 0.45)
             .max(OVERVIEW_MIN_WIDTH)
             - horizontal_insets;
-        let toggle = data.map(|_| {
-            let mode = self.client.navigation.get().hourly_by_category;
-            IconControl::new(
-                "chart-mode",
-                self.label(if mode {
-                    "dashboard.showTotalHourlyActivity"
-                } else {
-                    "dashboard.showHourlyActivityByCategory"
-                }),
-                Icon::Layers,
-            )
-            .with_tooltip()
-            .toggle(colors, mode, {
-                let view = cx.weak_entity();
-                move |next, _, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.client.set_hourly_by_category(next);
-                        cx.notify();
-                    });
-                }
-            })
-        });
         let activity = content_card(colors.border, colors.panel)
             .id("today-activity-panel")
             .role(Role::Group)
@@ -303,11 +255,10 @@ impl Render for Today {
                     .min_h(px(quietpro::ICON_CONTROL_SIZE))
                     .items_center()
                     .justify_between()
-                    .child(heading(self.label("dashboard.hourlyActivity")))
-                    .children(toggle),
+                    .child(heading(self.label("dashboard.hourlyActivity"))),
             )
             .when_some(data, |panel, data| {
-                panel.child(self.hourly(data, width >= 400., colors, dark))
+                panel.child(self.hourly(data, colors, dark))
             });
         let overview_cards = div()
             .h_full()
@@ -326,7 +277,9 @@ impl Render for Today {
                     win.request_animation_frame();
                 }
             }))
-            .child(charts::focus(data, locale, width, colors, dark).test_support())
+            .child(
+                charts::focus(self.snapshot.as_ref(), locale, width, colors, dark).test_support(),
+            )
             .child(activity.test_support());
         let left = div()
             .id("overview")
@@ -396,7 +349,7 @@ impl Render for Today {
         if let (Some(popup), Some(data)) = (&self.popup, data)
             && let Some(app) = data.apps.iter().find(|a| a.key == popup.key)
         {
-            page = page.child(self.dialog(popup, app, data, colors, window, cx));
+            page = page.child(self.dialog(popup, app, colors, window, cx));
         }
         page.image_cache(retain_all("today-icons"))
     }

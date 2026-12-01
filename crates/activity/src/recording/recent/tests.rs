@@ -16,8 +16,6 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
         r##"INSERT OR REPLACE INTO settings(key, value) VALUES
         ('__app_override::editor.exe', '{"displayName":"Editor","color":"#714599"}'),
         ('__app_link::helper.exe', 'editor.exe'),
-        ('__app_override::notes.exe', '{"category":"office"}'),
-        ('__category_color_override::office', '#336699'),
         ('timeline_merge_gap_secs', '180')"##,
     )
     .await
@@ -63,6 +61,7 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
         .await
         .unwrap();
     }
+    let notes_color = crate::default_app_color("notes.exe");
     let read = || load(pool.clone(), at(3630), Some(at(3610)), crate::Locale::EnUs);
     let recent = read().await.unwrap();
     assert_eq!(recent.hour_labels, ("23:30".into(), "00:30".into()));
@@ -76,7 +75,7 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
             .collect::<Vec<_>>(),
         [
             ("Editor", 130_000, 0x714599),
-            ("notes.exe", 80_000, 0x336699),
+            ("notes.exe", 80_000, notes_color),
             ("chat.exe", 40_000, 0x208040)
         ]
     );
@@ -98,7 +97,7 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
         [
             (0, 30, 0x208040),
             (30, 270, 0x714599),
-            (1770, 60, 0x336699),
+            (1770, 60, notes_color),
             (3570, 10, 0x714599)
         ]
     );
@@ -117,7 +116,7 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
             (0, 30, 0x208040),
             (30, 120, 0x714599),
             (270, 30, 0x714599),
-            (1770, 60, 0x336699),
+            (1770, 60, notes_color),
             (3570, 10, 0x714599)
         ]
     );

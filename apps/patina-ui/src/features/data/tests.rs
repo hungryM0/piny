@@ -1,7 +1,7 @@
 use crate::{client::Client, windows::main::MainWindow};
 use chrono::{Days, Local};
 use gpui_kit::{AppContext, SharedString, TestAppContext, px, test::TestWindowExt};
-use patina_activity_model::{Series, SeriesKind, Trends};
+use patina_activity_model::{Series, Trends};
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::sync::mpsc::Receiver;
 
@@ -10,7 +10,7 @@ pub(super) fn reads(client: &Client, requests: &Receiver<FromWindow>) -> Vec<u64
     for message in requests.try_iter() {
         if let FromWindow::Request(id, request) = message {
             match *request {
-                WindowRequest::Trends(_, _) => reads.push(id),
+                WindowRequest::Trends(_) => reads.push(id),
                 WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
                 _ => {}
             }
@@ -158,16 +158,6 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
         .unwrap();
     }
 
-    segment(cx, "destination-mode", SeriesKind::Category as usize);
-    let pending = reads(&client, &requests);
-    assert_eq!(pending.len(), 2);
-    client.test_answer(pending[0], trends("Work"));
-    cx.run_until_parked();
-    assert!(has(cx, "trend-open-Editor"));
-    segment(cx, "destination-mode", SeriesKind::App as usize);
-    client.test_answer(pending[1], trends("Work"));
-    cx.run_until_parked();
-    assert!(has(cx, "trend-open-Editor"));
     click(cx, "range-next");
     let pending = reads(&client, &requests);
     assert_eq!(pending.len(), 1);

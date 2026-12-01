@@ -1,7 +1,7 @@
 use super::common::{
-    current_time_ms, field_type, load_export_classification, load_sessions, replace_output_file,
-    resolve_export_fields, unique_temp_path, ExportClassification, ExportFieldType, ExportRow,
-    ExportTimeFilter, ExportValue,
+    current_time_ms, field_type, load_export_locale, load_sessions, replace_output_file,
+    resolve_export_fields, unique_temp_path, ExportFieldType, ExportRow, ExportTimeFilter,
+    ExportValue,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Pool, SqlSafeStr, Sqlite};
@@ -15,7 +15,7 @@ pub async fn export_to_sqlite(
     selected_fields: Option<&[String]>,
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
-    let classification = load_export_classification(pool).await?;
+    let locale = load_export_locale(pool).await?;
     let temp_path = unique_temp_path(output_path, "sqlite")?;
     let _ = std::fs::remove_file(&temp_path);
 
@@ -27,8 +27,8 @@ pub async fn export_to_sqlite(
     };
 
     let copy_result = async {
-        let session_count = copy_sessions(pool, &dst, filter, &fields, &classification).await?;
-        let anonymous_count = copy_anonymous(pool, &dst, filter, &fields, &classification).await?;
+        let session_count = copy_sessions(pool, &dst, filter, &fields, locale).await?;
+        let anonymous_count = copy_anonymous(pool, &dst, filter, &fields, locale).await?;
         Ok::<u64, String>((session_count + anonymous_count) as u64)
     }
     .await;
@@ -51,7 +51,7 @@ async fn copy_anonymous(
     dst: &Pool<Sqlite>,
     filter: ExportTimeFilter,
     fields: &[&str],
-    classification: &ExportClassification,
+    locale: crate::Locale,
 ) -> Result<usize, String> {
     let rows = super::common::load_anonymous_activity(pool, filter).await?;
     let mut tx = dst.begin().await.map_err(|error| error.to_string())?;
@@ -62,11 +62,7 @@ async fn copy_anonymous(
     for row in &rows {
         let mut query = sqlx::query(insert.clone());
         for field in fields {
-            query = query.bind(super::common::anonymous_field_value(
-                field,
-                row,
-                classification,
-            ));
+            query = query.bind(super::common::anonymous_field_value(field, row, locale));
         }
         query
             .execute(&mut *tx)
@@ -94,7 +90,7 @@ async fn copy_sessions(
     dst: &Pool<Sqlite>,
     filter: ExportTimeFilter,
     fields: &[&str],
-    classification: &ExportClassification,
+    locale: crate::Locale,
 ) -> Result<usize, String> {
     let rows = load_sessions(pool, filter)
         .await
@@ -108,7 +104,7 @@ async fn copy_sessions(
         let row = ExportRow::Session(source);
         let mut query = sqlx::query(insert.clone());
         for field in fields {
-            query = match row.value(field, classification) {
+            query = match row.value(field, locale) {
                 Some(ExportValue::Integer(value)) => query.bind(value),
                 Some(ExportValue::Minutes(value)) => query.bind(value as f64 / 60_000.0),
                 Some(value) => query.bind(value.into_text(false)),

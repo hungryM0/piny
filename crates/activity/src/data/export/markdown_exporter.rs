@@ -1,7 +1,7 @@
 use super::common::{
-    current_time_ms, load_export_classification, load_rows, ms_to_datetime_str, ms_to_local_date,
-    replace_output_file, resolve_export_fields, unique_temp_path, ExportClassification, ExportRow,
-    ExportTimeFilter, ExportValue,
+    current_time_ms, load_export_locale, load_rows, ms_to_datetime_str, ms_to_local_date,
+    replace_output_file, resolve_export_fields, unique_temp_path, ExportRow, ExportTimeFilter,
+    ExportValue,
 };
 use crate::domain::localization::{self, Locale};
 use sqlx::{Pool, Sqlite};
@@ -15,7 +15,7 @@ pub async fn export_to_markdown(
     selected_fields: Option<&[String]>,
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
-    let classification = load_export_classification(pool).await?;
+    let locale = load_export_locale(pool).await?;
     let effective_now_ms = current_time_ms();
     let filter = ExportTimeFilter {
         start_time,
@@ -29,7 +29,7 @@ pub async fn export_to_markdown(
     let document = render_document(
         &rows,
         &fields,
-        &classification,
+        locale,
         start_time,
         end_time,
         effective_now_ms,
@@ -49,12 +49,11 @@ pub async fn export_to_markdown(
 fn render_document(
     rows: &[ExportRow<'_>],
     fields: &[&str],
-    classification: &ExportClassification,
+    locale: crate::Locale,
     start_time: Option<i64>,
     end_time: Option<i64>,
     exported_at: i64,
 ) -> String {
-    let locale = Locale::from_tag(Some(classification.language()));
     let total_duration: i64 = rows.iter().filter_map(ExportRow::duration).sum();
     let range_start = start_time
         .map(ms_to_local_date)
@@ -112,15 +111,15 @@ fn render_document(
         }
         let values = fields
             .iter()
-            .map(|field| escape_markdown_cell(&field_value(field, row, classification)))
+            .map(|field| escape_markdown_cell(&field_value(field, row, locale)))
             .collect::<Vec<_>>();
         let _ = writeln!(output, "| {} |", values.join(" | "));
     }
     output
 }
 
-fn field_value(field: &str, row: &ExportRow<'_>, classification: &ExportClassification) -> String {
-    match row.value(field, classification) {
+fn field_value(field: &str, row: &ExportRow<'_>, locale: crate::Locale) -> String {
+    match row.value(field, locale) {
         Some(ExportValue::Text(value)) if value.trim().is_empty() => "—".into(),
         Some(value) => value.into_text(!matches!(row, ExportRow::Anonymous(_))),
         None => "—".into(),

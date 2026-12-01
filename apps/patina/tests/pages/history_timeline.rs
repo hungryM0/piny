@@ -109,13 +109,7 @@ pub(super) fn check_zoom(hwnd: HWND) -> Result<(), Error> {
     let today = Local::now().date_naive();
     let date = today.to_string();
     let previous = today.pred_opt().unwrap().to_string();
-    let zoom_actions = [
-        "Increase by one hour",
-        "Previous day",
-        &date,
-        "Next day",
-        "Currently showing Apps; switch to Categories",
-    ];
+    let zoom_actions = ["Increase by one hour", "Previous day", &date, "Next day"];
     let mut last: Option<RECT> = None;
     for name in zoom_actions {
         let action = wait(name, || button(hwnd, name))?;
@@ -195,10 +189,6 @@ pub(super) fn check_zoom(hwnd: HWND) -> Result<(), Error> {
     key(hwnd, 37)?;
     wait("slider reset", || named(hwnd, "8.0 h"))?;
     assert!((unsafe { range.CurrentValue()? } - 8.).abs() < 0.01);
-    click(hwnd, "Currently showing Apps; switch to Categories")?;
-    wait("category timeline lanes", || named(hwnd, "Category lanes"))?;
-    click(hwnd, "Currently showing Categories; switch to Web")?;
-    click(hwnd, "Currently showing Web; switch to Apps")?;
     wait("app lanes restored", || named(hwnd, "App lanes"))?;
     let track = wait("overview timeline", || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {

@@ -2,12 +2,12 @@ use super::desktop::{RecordingSignals, TrackingHost};
 use crate::ActivityError;
 use sqlx::SqlitePool;
 
-pub struct Classification {
+pub struct AppManagement {
     pool: SqlitePool,
     signals: Option<RecordingSignals>,
 }
 
-impl Classification {
+impl AppManagement {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -29,29 +29,20 @@ impl Classification {
         Ok(())
     }
 
-    pub async fn load_classification_rules(
-        &self,
-    ) -> Result<crate::ClassificationRules, ActivityError> {
-        Ok(super::classification_rules::load_classification_rules(self.pool.clone()).await?)
+    pub async fn load_app_rules(&self) -> Result<crate::AppRules, ActivityError> {
+        Ok(super::app_rules::load_app_rules(self.pool.clone()).await?)
     }
 
-    pub async fn save_classification_rules(
+    pub async fn save_app_rules(
         &self,
         app_rules: Vec<crate::AppRule>,
         links: Vec<crate::AppLinkEdit>,
-        categories: Vec<crate::CategoryEdit>,
     ) -> Result<(), ActivityError> {
         let _guard = match &self.signals {
             Some(host) => Some(host.projection().transition.lock().await),
             None => None,
         };
-        super::classification_rules::save_classification_rules(
-            &self.pool,
-            &app_rules,
-            &links,
-            &categories,
-        )
-        .await?;
+        super::app_rules::save_app_rules(&self.pool, &app_rules, &links).await?;
         if let Some(host) = &self.signals {
             host.titles().invalidate_app_overrides();
             host.projection().note_tracking_policy_change();
@@ -64,7 +55,7 @@ impl Classification {
         exe: String,
         confirmed: Option<crate::DeletionImpact>,
     ) -> Result<crate::DeletionImpact, ActivityError> {
-        use crate::data::classification_deletion::{run, Target};
+        use crate::data::app_deletion::{run, Target};
         use crate::domain::tracking::resolve_app_override_executable;
         let key = resolve_app_override_executable(&exe).ok_or("Invalid application identity")?;
         if exe == "activity:anonymous" {

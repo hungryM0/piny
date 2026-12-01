@@ -76,7 +76,6 @@ fn convert_tai_csv(path: &Path) -> Result<ExternalConversion, String> {
             exe_name: row.exe_name,
             app_name: row.app_name,
             title: None,
-            category: row.category,
         })
         .collect();
     Ok(ExternalConversion {

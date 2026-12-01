@@ -206,7 +206,6 @@ async fn decode_exact_sessions(
                 name,
             ]),
             title: row_text(&row, "title_value"),
-            category: None,
         });
     }
     Ok(())
@@ -334,7 +333,6 @@ async fn decode_hour_buckets(
                 name,
             ]),
             title: None,
-            category: None,
         });
     }
     Ok(())

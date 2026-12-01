@@ -26,7 +26,7 @@ struct Confirmation {
     focus: Option<FocusHandle>,
 }
 
-const FIELD_GROUPS: [(&str, &[&str]); 5] = [
+const FIELD_GROUPS: [(&str, &[&str]); 4] = [
     (
         "export.groupActivity",
         &[
@@ -49,10 +49,6 @@ const FIELD_GROUPS: [(&str, &[&str]); 5] = [
             "session_id",
             "continuity_group_start_time",
         ],
-    ),
-    (
-        "export.groupClassification",
-        &["category", "category_id", "category_color"],
     ),
     ("export.groupAnalysis", &["local_week", "local_month"]),
     ("export.groupAudit", &["source_key", "source_name"]),
@@ -1015,7 +1011,6 @@ impl StorageCard {
                                 .iter()
                                 .copied()
                                 .chain([
-                                    "category_id",
                                     "local_date",
                                     "local_week",
                                     "local_month",
@@ -1032,7 +1027,6 @@ impl StorageCard {
                                 "duration_minutes",
                                 "record_type",
                                 "source_name",
-                                "category",
                                 "window_title",
                                 "page_title",
                                 "url",

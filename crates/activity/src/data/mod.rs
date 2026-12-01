@@ -1,6 +1,6 @@
 pub mod activity_read_model;
+pub mod app_deletion;
 pub mod backup;
-pub mod classification_deletion;
 #[path = "remote_backup_config/core.rs"]
 pub mod dav_config;
 pub mod export;

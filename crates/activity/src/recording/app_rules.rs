@@ -1,16 +1,13 @@
-use crate::data::repositories::classification_settings::{
-    apply_classification_setting_mutations_in_tx, load_classification_snapshot_in_tx,
-    ClassificationSettingMutation,
+use crate::data::repositories::app_rule_settings::{
+    apply_app_rule_mutations_in_tx, load_app_settings_snapshot_in_tx, AppRuleMutation,
 };
-pub use patina_activity_model::views::classification::{AppLinkEdit, AppRule, ClassificationRules};
+pub use patina_activity_model::views::app_management::{AppLinkEdit, AppRule, AppRules};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 
-pub(super) async fn load_classification_rules(
-    pool: SqlitePool,
-) -> Result<ClassificationRules, String> {
+pub(super) async fn load_app_rules(pool: SqlitePool) -> Result<AppRules, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot_in_tx(&mut tx).await?;
+    let app_management = load_app_settings_snapshot_in_tx(&mut tx).await?;
     let titles_enabled: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='title_recording_enabled'")
             .fetch_optional(&mut *tx)
@@ -39,7 +36,7 @@ pub(super) async fn load_classification_rules(
     tx.commit().await.map_err(|e| e.to_string())?;
     let mut names_by_exe = BTreeMap::<String, String>::new();
     for (exe, name) in identities {
-        let exe = crate::domain::classification::canonical_exe(&exe);
+        let exe = crate::domain::app_management::canonical_exe(&exe);
         if exe.is_empty() || exe == "activity:anonymous" {
             continue;
         }
@@ -56,8 +53,7 @@ pub(super) async fn load_classification_rules(
         let original = overrides.get(&exe).cloned();
         let raw: serde_json::Value =
             serde_json::from_str(original.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
-        let resolved_category = classification.resolve_session_category(&exe);
-        let (name, color) = classification.app_appearance(&exe);
+        let (name, color) = app_management.app_appearance(&exe);
         apps.push(AppRule {
             name: name
                 .unwrap_or(if fallback.is_empty() {
@@ -66,66 +62,28 @@ pub(super) async fn load_classification_rules(
                     &fallback
                 })
                 .to_owned(),
-            category: crate::domain::classification::normalize_category_id(
-                raw["category"]
-                    .as_str()
-                    .unwrap_or(if app_links.contains_key(&exe) {
-                        "other"
-                    } else {
-                        &resolved_category.id
-                    }),
-            )
-            .to_owned(),
             color: color.unwrap_or("").into(),
-            track: classification.is_app_enabled(&exe),
+            track: app_management.is_app_enabled(&exe),
             titles: raw["captureTitle"].as_bool().unwrap_or(true),
             exe,
             original,
         });
     }
-    let available = classification.available_categories();
-    let category_colors = available
-        .iter()
-        .map(|c| (c.id.clone(), c.color.clone()))
-        .collect();
-    let category_color_overrides = available
-        .iter()
-        .filter_map(|c| {
-            classification
-                .category_color_override(&c.id)
-                .map(|color| (c.id.clone(), color.to_owned()))
-        })
-        .collect();
-    let category_default_colors = available
-        .iter()
-        .map(|c| (c.id.clone(), classification.default_category_color(&c.id)))
-        .collect();
-    let categories = available.into_iter().map(|c| (c.id, c.label)).collect();
-    Ok(ClassificationRules {
+    Ok(AppRules {
         titles_enabled,
-        category_color_overrides,
-        category_default_colors,
         apps,
         app_links,
-        categories,
-        category_colors,
     })
 }
-pub use crate::data::repositories::category_management::CategoryEdit;
-pub(super) async fn save_classification_rules(
+pub(super) async fn save_app_rules(
     pool: &SqlitePool,
     apps: &[AppRule],
     links: &[AppLinkEdit],
-    categories: &[CategoryEdit],
 ) -> Result<(), crate::ActivityError> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot_in_tx(&mut tx).await?;
-    let category_plan =
-        crate::data::repositories::category_management::plan(&classification, categories)?;
-    let labels = &category_plan.labels;
-    let mut mutations = category_plan.mutations.clone();
+    let mut mutations = Vec::new();
     for link in links {
-        mutations.push(ClassificationSettingMutation {
+        mutations.push(AppRuleMutation {
             key: format!("__app_link::{}", link.member),
             value: Some(
                 serde_json::json!({"parent":link.parent,"previous":link.original}).to_string(),
@@ -136,7 +94,6 @@ pub(super) async fn save_classification_rules(
         if app.exe.is_empty()
             || app.exe == "activity:anonymous"
             || app.name.trim().encode_utf16().count() > 80
-            || !labels.contains_key(&app.category)
         {
             return Err("invalid application change".into());
         }
@@ -160,11 +117,7 @@ pub(super) async fn save_classification_rules(
         }
         let mut raw: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(old.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
-        for (field, v) in [
-            ("displayName", app.name.trim()),
-            ("category", &app.category),
-            ("color", &app.color),
-        ] {
+        for (field, v) in [("displayName", app.name.trim()), ("color", &app.color)] {
             if v.is_empty() {
                 raw.remove(field);
             } else {
@@ -182,15 +135,12 @@ pub(super) async fn save_classification_rules(
             "updatedAt".into(),
             crate::platform::clock::unix_timestamp_millis_i64().into(),
         );
-        mutations.push(ClassificationSettingMutation {
+        mutations.push(AppRuleMutation {
             key,
             value: Some(serde_json::Value::Object(raw).to_string()),
         });
     }
-    category_plan
-        .rewrite_assignments(&mut tx, &mut mutations)
-        .await?;
-    apply_classification_setting_mutations_in_tx(&mut tx, &mutations).await?;
+    apply_app_rule_mutations_in_tx(&mut tx, &mutations).await?;
     let now = crate::platform::clock::unix_timestamp_millis_i64();
     for rule in apps {
         if !rule.track {

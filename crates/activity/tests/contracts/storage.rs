@@ -242,42 +242,10 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     assert!(request(R::ResumeAfterUpdate(Some("unexpected".into()))).is_err());
     use patina_activity_model::views::preferences::{MainNavigation, MainSection};
     let navigation = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
-    rt.block_on(
-        sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes','[2,1,1]')")
-            .execute(&pool),
-    )?;
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?,
-        MainNavigation::default()
-    );
-    assert_eq!(rt.block_on(navigation.history_modes(None))?, [0, 1]);
-    rt.block_on(
-        sqlx::raw_sql(
-            "DELETE FROM settings WHERE key='hourly_activity_chart_mode';
-         UPDATE settings SET value='[1,2,1]' WHERE key='__ui_history_modes';",
-        )
-        .execute(&pool),
-    )?;
-    assert!(
-        rt.block_on(navigation.main_navigation())?
-            .hourly_by_category
-    );
-    assert_eq!(rt.block_on(navigation.history_modes(None))?, [1, 0]);
-    rt.block_on(
-        sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_data_kind',?)")
-            .bind(r#""Web""#)
-            .execute(&pool),
-    )?;
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?.data_kind,
-        patina_activity_model::SeriesKind::App
-    );
     let history = MainNavigation {
         section: MainSection::History,
         data_detailed: true,
-        data_kind: patina_activity_model::SeriesKind::Category,
         sidebar_labels: true,
-        hourly_by_category: true,
     };
     rt.block_on(navigation.save_main_navigation(history))?;
     assert_eq!(rt.block_on(navigation.main_navigation())?, history);
@@ -306,7 +274,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         }
     );
     rt.block_on(
-        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_sidebar_labels')")
+        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_sidebar_labels')")
             .execute(&pool),
     )?;
     assert_eq!(
@@ -314,7 +282,6 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         MainNavigation {
             section: MainSection::Today,
             data_detailed: true,
-            hourly_by_category: true,
             ..Default::default()
         }
     );

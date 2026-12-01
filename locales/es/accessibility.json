@@ -14,7 +14,6 @@
   "accessibility.color.redChannel": "Canal rojo",
   "accessibility.color.saturationChannel": "Saturación",
   "accessibility.data.appTrendRange": "Seleccionar intervalo de tendencia de apps",
-  "accessibility.data.categoryTrendRange": "Seleccionar intervalo de tendencia de categorías",
   "accessibility.data.earlierRange": "Ir al intervalo anterior",
   "accessibility.data.heatmapCell": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"dateKey"},", ",{"$op":"arg","name":"summary"},""]}},
   "accessibility.data.heatmapRange": "Seleccionar intervalo del mapa de calor",

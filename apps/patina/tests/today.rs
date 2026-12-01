@@ -30,7 +30,7 @@ use windows::{
     core::w,
 };
 
-fn hourly_keyboard(hwnd: HWND, toggle: &IUIAutomationElement, grouped: bool) -> Result<(), Error> {
+fn hourly_keyboard(hwnd: HWND) -> Result<(), Error> {
     let tooltip_element = || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(UIA_ToolTipControlTypeId)
@@ -54,7 +54,6 @@ fn hourly_keyboard(hwnd: HWND, toggle: &IUIAutomationElement, grouped: bool) -> 
         }
         Ok(())
     };
-    move_to(toggle)?;
     move_to(&first_hour)?;
     wait("pointer opens the hour tooltip", || {
         tooltip().filter(|s| s.starts_with("00:00 ･ Active 60m"))
@@ -63,13 +62,13 @@ fn hourly_keyboard(hwnd: HWND, toggle: &IUIAutomationElement, grouped: bool) -> 
         unsafe { wait("hour tooltip bounds", &tooltip_element)?.CurrentBoundingRectangle()? };
     let column = unsafe { first_hour.CurrentBoundingRectangle()? };
     assert!(detail.left >= column.right && detail.bottom <= column.bottom);
-    let toggle_rect = unsafe { toggle.CurrentBoundingRectangle()? };
-    let scale = f64::from(toggle_rect.bottom - toggle_rect.top) / 28.;
+    let scale = f64::from(unsafe { GetDpiForWindow(hwnd) }) / 96.;
     assert!(
         (f64::from(detail.right - detail.left) - 144. * scale).abs() <= 1.,
         "tooltip width: {detail:?}"
     );
-    move_to(toggle)?;
+    let empty = named(hwnd, "02:00 ･ Active 0s").ok_or("missing empty hour")?;
+    move_to(&empty)?;
     wait("pointer leaves the hour", || {
         tooltip().is_none().then_some(())
     })?;
@@ -79,43 +78,18 @@ fn hourly_keyboard(hwnd: HWND, toggle: &IUIAutomationElement, grouped: bool) -> 
     wait("focus opens the first active hour tooltip", || {
         tooltip().filter(|s| s.starts_with("00:00 ･ Active 60m"))
     })?;
-    unsafe {
-        toggle.SetFocus()?;
-    }
-    wait("focus leaves the column", || {
-        tooltip().is_none().then_some(())
-    })?;
-    key(hwnd, 9)?;
-    let first = wait("Tab enters the first active hour", || {
-        tooltip().filter(|s| s.starts_with("00:00 ･ Active 60m"))
-    })?;
-    if grouped {
-        assert!(
-            first.contains("Dev 45m") && first.contains("Office 15m"),
-            "{first}"
-        );
-    } else {
-        assert_eq!(first, "00:00 ･ Active 60m");
-    }
     key(hwnd, 27)?;
     wait("Escape dismisses the tooltip", || {
         tooltip().is_none().then_some(())
     })?;
     key(hwnd, 9)?;
-    let next = wait("Tab continues to the next active hour", || {
+    wait("Tab continues to the next active hour", || {
         tooltip().filter(|s| s.starts_with("01:00 ･ Active 10m"))
     })?;
-    if grouped {
-        assert!(
-            next.contains("Anonymous 5m") && next.contains("Office 5m"),
-            "{next}"
-        );
-    }
     key(hwnd, 9)?;
     wait("Tab skips empty hours and leaves the chart", || {
         tooltip().is_none().then_some(())
     })?;
-    let empty = named(hwnd, "02:00 ･ Active 0s").ok_or("missing empty hour")?;
     assert!(!unsafe { empty.CurrentIsKeyboardFocusable()? }.as_bool());
     Ok(())
 }
@@ -208,31 +182,12 @@ fn app_actions(hwnd: HWND, db: &Path) -> Result<(), Error> {
         named(hwnd, "Close").is_none(),
         "right click must not open a dialog"
     );
-    assert!(
-        named(hwnd, "Available categories").is_none(),
-        "categories start collapsed"
-    );
     let anchor = unsafe { trigger.CurrentBoundingRectangle()? };
     let menu = unsafe { rename.CurrentBoundingRectangle()? };
     assert!(
         (menu.left - anchor.right).abs() < 80 && (menu.top - anchor.bottom).abs() < 80,
         "context menu must open beside its trigger"
     );
-    key(hwnd, 40)?;
-    key(hwnd, 39)?;
-    wait("keyboard opens categories", || {
-        named(hwnd, "Available categories")
-    })?;
-    assert_eq!(
-        layout()?,
-        before_menu,
-        "the submenu must not resize the page"
-    );
-    key(hwnd, 27)?;
-    wait("Escape closes only the submenu", || {
-        (named(hwnd, "Available categories").is_none() && named(hwnd, "Change name").is_some())
-            .then_some(())
-    })?;
     key(hwnd, 27)?;
     wait("Escape dismisses the menu", || {
         named(hwnd, "Change name").is_none().then_some(())
@@ -243,70 +198,12 @@ fn app_actions(hwnd: HWND, db: &Path) -> Result<(), Error> {
         "closing the menu must preserve page geometry"
     );
     key(hwnd, 0x5d)?;
-    let category = wait("keyboard context menu after focus return", || {
-        named(hwnd, "Change category")
+    wait("keyboard context menu after focus return", || {
+        named(hwnd, "Change name")
     })?;
-    // A submenu owns expanded state, so UIA exposes ExpandCollapse rather than Invoke.
-    let disclosure: IUIAutomationExpandCollapsePattern =
-        unsafe { category.GetCurrentPatternAs(UIA_ExpandCollapsePatternId) }
-            .map_err(|e| format!("Change category must expose ExpandCollapse: {e}"))?;
-    unsafe {
-        assert_eq!(
-            disclosure.CurrentExpandCollapseState()?,
-            ExpandCollapseState_Collapsed
-        );
-        disclosure.Expand()?;
-    }
-    wait("accessibility expands categories", || {
-        named(hwnd, "Available categories")
-    })?;
-    unsafe {
-        assert_eq!(
-            disclosure.CurrentExpandCollapseState()?,
-            ExpandCollapseState_Expanded
-        );
-        disclosure.Collapse()?;
-    }
-    wait("accessibility collapses categories", || {
-        named(hwnd, "Available categories").is_none().then_some(())
-    })?;
-    assert_eq!(
-        unsafe { disclosure.CurrentExpandCollapseState()? },
-        ExpandCollapseState_Collapsed
-    );
-    let at = client_center(hwnd, &category)?;
-    unsafe {
-        PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), at)?;
-    }
-    let office = wait("classification options", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentName().is_ok_and(|s| s == "Office")
-                && el.CurrentControlType().ok() == Some(UIA_RadioButtonControlTypeId)
-        })
-    })?;
-    let submenu = named(hwnd, "Available categories").ok_or("category submenu")?;
-    let bounds = unsafe { submenu.CurrentBoundingRectangle()? };
-    let mut window_bounds = RECT::default();
-    unsafe {
-        GetWindowRect(hwnd, &mut window_bounds)?;
-    }
-    assert!(
-        bounds.left >= window_bounds.left
-            && bounds.right <= window_bounds.right
-            && bounds.top >= window_bounds.top
-            && bounds.bottom <= window_bounds.bottom
-    );
-    let at = client_center(hwnd, &office)?;
-    unsafe {
-        PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), at)?;
-        PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), at)?;
-        PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), at)?;
-    }
-    wait("saved category in hourly chart", || {
-        names(hwnd)
-            .iter()
-            .any(|s| s.contains("Office 60m"))
-            .then_some(())
+    key(hwnd, 27)?;
+    wait("keyboard menu dismissed", || {
+        named(hwnd, "Change name").is_none().then_some(())
     })?;
     let open_rename = || -> Result<IUIAutomationValuePattern, Error> {
         context_menu(hwnd, &trigger)?;
@@ -619,18 +516,6 @@ fn main_window_lifecycle() -> Result<(), Error> {
     ] {
         assert!(labels.iter().any(|s| s == label), "{label}");
     }
-    let chart_mode = wait("hourly chart mode", || named(hwnd, "Show by category"))?;
-    let toggle: IUIAutomationTogglePattern =
-        unsafe { chart_mode.GetCurrentPatternAs(UIA_TogglePatternId)? };
-    unsafe {
-        toggle.Toggle()?;
-    }
-    drop(toggle);
-    wait("category mode", || {
-        names(hwnd)
-            .contains(&"Show total activity".into())
-            .then_some(())
-    })?;
     let open_bytes = sample("today")?;
 
     unsafe {
@@ -739,11 +624,6 @@ fn main_window_lifecycle() -> Result<(), Error> {
         invoke.Invoke()?;
     }
     let hwnd = wait("recreated Today", main)?;
-    wait("restored chart mode", || {
-        names(hwnd)
-            .contains(&"Show total activity".into())
-            .then_some(())
-    })?;
     unsafe {
         PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     }
@@ -798,7 +678,6 @@ fn ranked_app_actions() -> Result<(), Error> {
         children::find(child.0.id(), |p| window(p, w!("Patina")))
     })?;
     presentation::check(hwnd, &profile.join("patina.db"))?;
-    let toggle = wait("chart toggle", || named(hwnd, "Show by category"))?;
     let panels = [
         "today-focus-panel",
         "today-activity-panel",
@@ -826,14 +705,7 @@ fn ranked_app_actions() -> Result<(), Error> {
         (9 * (ranking.right - ranking.left) - 11 * (focus.right - focus.left)).abs() <= 20,
         "overview and ranking columns must use a 45:55 ratio: {focus:?}, {ranking:?}"
     );
-    hourly_keyboard(hwnd, &toggle, false)?;
-    let toggle: IUIAutomationTogglePattern =
-        unsafe { toggle.GetCurrentPatternAs(UIA_TogglePatternId)? };
-    unsafe {
-        toggle.Toggle()?;
-    }
-    let toggle = wait("category mode", || named(hwnd, "Show total activity"))?;
-    hourly_keyboard(hwnd, &toggle, true)?;
+    hourly_keyboard(hwnd)?;
     if let Err(e) = app_actions(hwnd, &profile.join("patina.db")) {
         return Err(format!(
             "{e}; process {:?}; stderr {}",

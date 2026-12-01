@@ -20,7 +20,6 @@ pub struct TaiHourRow {
     pub duration_ms: i64,
     pub exe_name: String,
     pub app_name: Option<String>,
-    pub category: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -115,7 +114,6 @@ fn convert_tai_text(csv_text: &str) -> Result<TaiCsvConversion, String> {
             duration_ms,
             exe_name,
             app_name: optional_cell(&headers, &record, "描述").or_else(|| optional_text(raw_app)),
-            category: optional_cell(&headers, &record, "分类").filter(|value| value != "未知"),
         });
     }
 
@@ -215,7 +213,6 @@ mod tests {
         assert_eq!(conversion.rows[0].duration_ms, 1_800_000);
         assert_eq!(conversion.rows[0].exe_name, "chrome.exe");
         assert_eq!(conversion.rows[0].app_name.as_deref(), Some("Chrome"));
-        assert_eq!(conversion.rows[0].category.as_deref(), Some("网络"));
     }
 
     #[test]
@@ -245,7 +242,6 @@ mod tests {
         );
         assert_eq!(conversion.rows[0].source_line, 5);
         assert_eq!(conversion.rows[0].exe_name, "c.exe");
-        assert_eq!(conversion.rows[0].category, None);
     }
 
     #[test]

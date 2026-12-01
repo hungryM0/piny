@@ -1,6 +1,6 @@
 pub(crate) mod analysis;
-pub(crate) mod classification;
-pub(crate) mod classification_rules;
+pub(crate) mod app_management;
+pub(crate) mod app_rules;
 pub(crate) mod desktop;
 pub(crate) mod error;
 pub(crate) mod history;

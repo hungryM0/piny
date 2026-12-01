@@ -1,6 +1,6 @@
 use crate::client::Client;
 use gpui_kit::{base::input::InputState, prelude::*, *};
-use patina_activity_model::{ClassificationRules, text};
+use patina_activity_model::{AppRules, text};
 use std::rc::Rc;
 
 pub(crate) struct Closed(pub bool);
@@ -9,10 +9,9 @@ pub(crate) struct QuickEdit {
     key: String,
     position: Point<Pixels>,
     focus: FocusHandle,
-    rules: Option<ClassificationRules>,
+    rules: Option<AppRules>,
     input: Entity<InputState>,
     rename: bool,
-    categories: bool,
     busy: bool,
     error: bool,
 }
@@ -33,7 +32,7 @@ impl QuickEdit {
                 .default_value(name)
                 .validate(|s, _| s.encode_utf16().count() <= 80)
         });
-        let read = client.load_classification_rules();
+        let read = client.load_app_rules();
         cx.spawn(async move |view, cx| {
             let result = read.await;
             let _ = view.update(cx, |this, cx| {
@@ -53,12 +52,11 @@ impl QuickEdit {
             rules: None,
             input,
             rename: false,
-            categories: false,
             busy: false,
             error: false,
         }
     }
-    fn save(&mut self, category: Option<String>, cx: &mut Context<Self>) {
+    fn save(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -66,23 +64,17 @@ impl QuickEdit {
             return;
         };
         let name = self.input.read(cx).value().trim().to_owned();
-        if category.is_none() && name.encode_utf16().count() > 80 {
+        if name.encode_utf16().count() > 80 {
             return;
         }
         let Some(mut rule) = rules.apps.iter().find(|r| r.exe == self.key).cloned() else {
             return;
         };
-        if let Some(category) = category {
-            rule.category = category;
-        } else {
-            rule.name = name;
-        }
+        rule.name = name;
 
         self.busy = true;
         self.error = false;
-        let write = self
-            .client
-            .save_classification_rules(vec![rule], Vec::new(), Vec::new());
+        let write = self.client.save_app_rules(vec![rule], Vec::new());
         cx.spawn(async move |view, cx| {
             let result = write.await;
             let _ = view.update(cx, |this, cx| {
@@ -137,7 +129,7 @@ impl Render for QuickEdit {
                     cx.stop_propagation();
                 }
                 if e.keystroke.key == "enter" && this.rename {
-                    this.save(None, cx);
+                    this.save(cx);
                     cx.stop_propagation();
                 }
             }));
@@ -152,55 +144,25 @@ impl Render for QuickEdit {
                         c,
                         !self.busy && self.rules.is_some(),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.save(None, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 );
-        } else if self.categories {
-            if let Some(rules) = &self.rules {
-                for (id, name) in &rules.categories {
-                    let id = id.clone();
-                    panel = panel.child(
-                        quietpro::text_button(
-                            SharedString::from(format!("quick-category-{id}")),
-                            name.clone(),
-                            c,
-                            !self.busy,
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.save(Some(id.clone()), cx)),
-                        ),
-                    );
-                }
-            }
         } else {
-            panel = panel
-                .child(
-                    quietpro::text_button(
-                        "quick-rename",
-                        tr("mapping.quickRenameTitle"),
-                        c,
-                        self.rules.is_some(),
-                    )
-                    .on_click(cx.listener(|this, _, win, cx| {
-                        this.rename = true;
-                        this.input.update(cx, |input, cx| {
-                            input.focus(win, cx);
-                            input.select_all(win, cx);
-                        });
-                        cx.notify();
-                    })),
+            panel = panel.child(
+                quietpro::text_button(
+                    "quick-rename",
+                    tr("mapping.quickRenameTitle"),
+                    c,
+                    self.rules.is_some(),
                 )
-                .child(
-                    quietpro::text_button(
-                        "quick-category",
-                        tr("mapping.quickSetCategory"),
-                        c,
-                        self.rules.is_some(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.categories = true;
-                        cx.notify();
-                    })),
-                );
+                .on_click(cx.listener(|this, _, win, cx| {
+                    this.rename = true;
+                    this.input.update(cx, |input, cx| {
+                        input.focus(win, cx);
+                        input.select_all(win, cx);
+                    });
+                    cx.notify();
+                })),
+            );
         }
         if self.error {
             panel = panel.child(super::label(tr("mapping.saveFailed")));

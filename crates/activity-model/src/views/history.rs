@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 pub struct HistoryRecord {
     pub key: String,
     pub name: String,
-    pub category: String,
     pub start: i64,
     pub end: i64,
     pub group_duration: i64,
@@ -26,15 +25,12 @@ pub struct HistoryDay {
     pub colors: BTreeMap<String, u32>,
     pub custom_colors: BTreeMap<String, u32>,
     pub hours: [i64; 24],
-    pub category_hours: BTreeMap<String, [i64; 24]>,
-    pub categories: Vec<(String, i64)>,
 }
 impl HistoryDay {
-    pub fn dominant_records(&self, categories: bool) -> Vec<HistoryRecord> {
+    pub fn dominant_records(&self) -> Vec<HistoryRecord> {
         dominant_records(
             &self.records,
             self.start..self.end,
-            categories,
             self.timeline_merge_gap_ms,
         )
     }
@@ -53,7 +49,6 @@ impl HistoryRecord {
         Self {
             key: self.key.clone(),
             name: self.name.clone(),
-            category: self.category.clone(),
             start,
             end,
             group_duration: duration,
@@ -67,7 +62,6 @@ impl HistoryRecord {
 pub fn dominant_records(
     records: &[HistoryRecord],
     range: std::ops::Range<i64>,
-    categories: bool,
     merge_gap_ms: i64,
 ) -> Vec<HistoryRecord> {
     let mut buckets = BTreeMap::<i64, BTreeMap<&str, (i64, &HistoryRecord)>>::new();
@@ -85,15 +79,10 @@ pub fn dominant_records(
             let active = bounds.entry(minute).or_insert((start, end));
             active.0 = active.0.min(start);
             active.1 = active.1.max(end);
-            let key = if categories {
-                &record.category
-            } else {
-                &record.key
-            };
             let item = buckets
                 .entry(minute)
                 .or_default()
-                .entry(key.as_str())
+                .entry(record.key.as_str())
                 .or_insert((0, record));
             item.0 += (end - start).max(0);
             if record.start < item.1.start {
@@ -124,11 +113,8 @@ pub fn dominant_records(
             end
         };
         if let Some(previous) = result.last_mut().filter(|previous| {
-            (if categories {
-                previous.category == source.category
-            } else {
-                previous.key == source.key
-            }) && (source.key != ANONYMOUS_ACTIVITY_KEY || source.group_id == previous.group_id)
+            previous.key == source.key
+                && (source.key != ANONYMOUS_ACTIVITY_KEY || source.group_id == previous.group_id)
                 && start - previous.end <= merge_gap_ms.max(0)
         }) {
             previous.end = end;

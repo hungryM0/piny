@@ -20,7 +20,8 @@ use windows::{
         },
         UI::{
             Accessibility::{
-                IUIAutomationElement, IUIAutomationTogglePattern, UIA_TogglePatternId,
+                IUIAutomationElement, IUIAutomationTogglePattern, ToggleState_Off, ToggleState_On,
+                UIA_TogglePatternId,
             },
             WindowsAndMessaging::{
                 FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
@@ -361,11 +362,11 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
         let pool = patina_activity::open_database(&path).await?;
         sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES
             ('show_tray_icon','0'),('start_minimized','1'),('close_behavior','tray'),('language','en-US'),
-            ('hourly_activity_chart_mode','total')").execute(&pool).await?;
-        sqlx::raw_sql("CREATE TABLE lifecycle_chart_writes(mode TEXT);
-            CREATE TRIGGER observe_chart_write AFTER UPDATE OF value ON settings
-            WHEN NEW.key='hourly_activity_chart_mode'
-            BEGIN INSERT INTO lifecycle_chart_writes VALUES(NEW.value); END;")
+            ('__ui_sidebar_labels','0')").execute(&pool).await?;
+        sqlx::raw_sql("CREATE TABLE lifecycle_navigation_writes(value TEXT);
+            CREATE TRIGGER observe_navigation_write AFTER UPDATE OF value ON settings
+            WHEN NEW.key='__ui_sidebar_labels'
+            BEGIN INSERT INTO lifecycle_navigation_writes VALUES(NEW.value); END;")
             .execute(&pool).await?;
         pool.close().await;
         Ok::<_, Error>(())
@@ -410,9 +411,13 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
     let main = || children::find(owner, |pid| window(pid, w!("Patina")));
     let initial = wait("first renderer", main)?;
     let initial_pid = window_pid(initial);
-    let toggle = wait("initial chart snapshot", || {
-        named(initial, "Show by category")
-    })?;
+    let labels_pattern = |hwnd| unsafe {
+        named(hwnd, "Navigation labels")?
+            .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+            .ok()
+    };
+    let pattern = wait("initial navigation settings", || labels_pattern(initial))?;
+    assert_eq!(unsafe { pattern.CurrentToggleState()? }, ToggleState_Off);
     let mut db = rt.block_on(SqliteConnection::connect_with(
         &SqliteConnectOptions::new().filename(&path),
     ))?;
@@ -423,12 +428,12 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
 
     // A competing transaction holds the product write until its requesting window is gone.
     rt.block_on(sqlx::query("BEGIN IMMEDIATE").execute(&mut db))?;
-    let pattern: IUIAutomationTogglePattern =
-        unsafe { toggle.GetCurrentPatternAs(UIA_TogglePatternId)? };
     unsafe { pattern.Toggle()? };
     wait(
-        "renderer shows category mode while storage is locked",
-        || named(initial, "Show total activity"),
+        "renderer shows navigation labels while storage is locked",
+        || unsafe {
+            (labels_pattern(initial)?.CurrentToggleState().ok()? == ToggleState_On).then_some(())
+        },
     )?;
     assert!(children::children(owner)?.contains(&initial_pid));
     let peer = unsafe { Owned::new(OpenProcess(PROCESS_TERMINATE, false, initial_pid)?) };
@@ -441,12 +446,12 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
         let value = rt
             .block_on(
                 sqlx::query_scalar::<_, String>(
-                    "SELECT value FROM settings WHERE key='hourly_activity_chart_mode'",
+                    "SELECT value FROM settings WHERE key='__ui_sidebar_labels'",
                 )
                 .fetch_one(&mut db),
             )
             .ok()?;
-        (value == "category").then_some(())
+        (value == "1").then_some(())
     })?;
     wait("recorder advanced while renderer was gone", || {
         let (id, at) = rt.block_on(recording(&mut db)).ok().flatten()?;
@@ -464,9 +469,13 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
     );
     let replacement = wait("replacement renderer", main)?;
     assert_ne!(window_pid(replacement), initial_pid);
-    wait("replacement reads the committed chart setting", || {
-        named(replacement, "Show total activity")
-    })?;
+    wait(
+        "replacement reads the committed navigation setting",
+        || unsafe {
+            (labels_pattern(replacement)?.CurrentToggleState().ok()? == ToggleState_On)
+                .then_some(())
+        },
+    )?;
     wait("replacement reads live tracked activity", || {
         named(replacement, "View details for Fixture")
     })?;
@@ -500,10 +509,10 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
         assert_eq!(code, 0, "{role} did not exit cleanly");
     }
     let writes = rt.block_on(
-        sqlx::query_scalar::<_, String>("SELECT mode FROM lifecycle_chart_writes")
+        sqlx::query_scalar::<_, String>("SELECT value FROM lifecycle_navigation_writes")
             .fetch_all(&mut db),
     )?;
-    assert_eq!(writes, ["category"]);
+    assert_eq!(writes, ["1"]);
     drop(lock()?);
     Ok(())
 }

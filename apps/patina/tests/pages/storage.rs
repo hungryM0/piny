@@ -248,7 +248,7 @@ fn settings_storage_card() -> Result<(), Error> {
     let groups = [
         "Activity basics",
         "App information",
-        "Classification",
+        "App Management",
         "Time analysis",
         "Source and audit",
     ];

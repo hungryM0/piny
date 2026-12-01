@@ -68,10 +68,8 @@ async fn old_pool() -> SqlitePool {
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    prepare_pool_schema(&pool, Path::new("retirement-fixture.db"))
-        .await
-        .unwrap();
-    pool.execute("DELETE FROM _sqlx_migrations WHERE version=17;
+    super::tests::migrate_through(&pool, schema::ANONYMOUS_ACTIVITY_MIGRATION_VERSION).await;
+    pool.execute("
         INSERT INTO settings(key,value) VALUES
         ('minimize_behavior','widget'),('widget_placement','broken'),
         ('widget_expansion_preference','pinned'),('widget_side','left'),('widget_anchor_y','0.3'),

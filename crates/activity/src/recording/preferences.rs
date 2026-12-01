@@ -238,19 +238,12 @@ async fn write_main_navigation(
     navigation: MainNavigation,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO settings(key,value) VALUES('__ui_main_section',?),('__ui_data_detailed',?),
-            ('__ui_data_kind',?),('__ui_sidebar_labels',?),('hourly_activity_chart_mode',?)
+        "INSERT INTO settings(key,value) VALUES('__ui_main_section',?),('__ui_data_detailed',?),('__ui_sidebar_labels',?)
          ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
     )
     .bind(serde_json::to_string(&navigation.section).map_err(|e| e.to_string())?)
     .bind(if navigation.data_detailed { "1" } else { "0" })
-    .bind(serde_json::to_string(&navigation.data_kind).map_err(|e| e.to_string())?)
     .bind(if navigation.sidebar_labels { "1" } else { "0" })
-    .bind(if navigation.hourly_by_category {
-        "category"
-    } else {
-        "total"
-    })
     .execute(conn)
     .await
     .map_err(|e| e.to_string())?;
@@ -318,36 +311,10 @@ impl Preferences {
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-        let history: Option<String> =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key='__ui_history_modes'")
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
-        if let Some([distribution @ 0..=2, timeline @ 0..=2, grouped @ 0..=1]) =
-            history.and_then(|v| serde_json::from_str::<[u8; 3]>(&v).ok())
-        {
-            sqlx::query(
-                "INSERT INTO settings(key,value) VALUES('hourly_activity_chart_mode',?),('__ui_history_modes',?)
-                 ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE excluded.key='__ui_history_modes'",
-            )
-            .bind(if grouped == 1 { "category" } else { "total" })
-            .bind(serde_json::to_string(&[distribution, timeline]).map_err(|e| e.to_string())?)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        }
-        let (saved, data_detailed, data_kind, sidebar_labels, hourly_by_category): (
-            Option<String>,
-            bool,
-            Option<String>,
-            bool,
-            bool,
-        ) = sqlx::query_as(
+        let (saved, data_detailed, sidebar_labels): (Option<String>, bool, bool) = sqlx::query_as(
             "SELECT (SELECT value FROM settings WHERE key='__ui_main_section'),
                     EXISTS(SELECT 1 FROM settings WHERE key='__ui_data_detailed' AND value='1'),
-                    (SELECT value FROM settings WHERE key='__ui_data_kind'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='__ui_sidebar_labels' AND value='1'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='hourly_activity_chart_mode' AND value='category')",
+                    EXISTS(SELECT 1 FROM settings WHERE key='__ui_sidebar_labels' AND value='1')",
         )
         .fetch_one(&mut *tx)
         .await
@@ -357,11 +324,7 @@ impl Preferences {
                 .and_then(|page| serde_json::from_str(&page).ok())
                 .unwrap_or_default(),
             data_detailed,
-            data_kind: data_kind
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_default(),
             sidebar_labels,
-            hourly_by_category,
         };
         if let Some(section) = handoff.and_then(|page| {
             serde_json::from_value::<MainSection>(serde_json::Value::String(page)).ok()
@@ -427,28 +390,6 @@ impl Preferences {
     pub async fn detail_zoom(&self, hours: Option<f32>) -> Result<f32, String> {
         self.zoom_preference("__ui_detail_zoom_hours", 24., hours)
             .await
-    }
-
-    pub async fn history_modes(&self, modes: Option<[u8; 2]>) -> Result<[u8; 2], String> {
-        let pool = self.pool.clone();
-
-        if let Some(modes) = modes {
-            if modes[0] > 1 || modes[1] > 1 {
-                return Err("invalid history modes".into());
-            }
-            sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-                    .bind(serde_json::to_string(&modes).map_err(|e| e.to_string())?).execute(&pool).await.map_err(|e| e.to_string())?;
-        }
-        let modes = sqlx::query_scalar::<_, String>(
-            "SELECT value FROM settings WHERE key='__ui_history_modes'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|v| serde_json::from_str::<[u8; 2]>(&v).ok())
-        .filter(|v| v[0] <= 2 && v[1] <= 2)
-        .unwrap_or_default();
-        Ok(modes.map(|mode| if mode == 1 { 1 } else { 0 }))
     }
 
     pub async fn history_zoom(&self, hours: Option<f32>) -> Result<f32, String> {

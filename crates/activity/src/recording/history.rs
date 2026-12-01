@@ -2,7 +2,7 @@ use super::timeline::{merge_gap_ms, session_spans, TimelineApp};
 use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
-        classification_settings::load_classification_snapshot_in_tx,
+        app_rule_settings::load_app_settings_snapshot_in_tx,
         sessions::read::load_history_range_in_tx,
     },
 };
@@ -28,7 +28,7 @@ pub(super) async fn load(
     let cutoff = now.min(end);
     let live = last_sample.unwrap_or(now).min(now);
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_app_settings_snapshot_in_tx(&mut tx).await?;
     let minimum_key = if app.is_some() {
         "__ui_detail_min_secs"
     } else {
@@ -53,8 +53,6 @@ pub(super) async fn load(
     let mut custom_colors = BTreeMap::new();
     let mut totals = BTreeMap::new();
     let mut hours = [0i64; 24];
-    let mut categories = BTreeMap::new();
-    let mut category_hours = BTreeMap::<String, [i64; 24]>::new();
     for r in aggregate.records {
         if let Some(app) = TimelineApp::resolve(
             &mapping,
@@ -72,8 +70,6 @@ pub(super) async fn load(
             let TimelineApp {
                 key,
                 name,
-                category,
-                category_color,
                 custom_color,
                 fallback_color,
             } = app;
@@ -81,8 +77,6 @@ pub(super) async fn load(
                 custom_colors.insert(key.clone(), color);
             }
             colors.insert(key.clone(), custom_color.unwrap_or(fallback_color));
-            colors.insert(category.clone(), category_color);
-            *categories.entry(category.clone()).or_insert(0) += (end - a).max(0);
             while a < end {
                 let t = Local
                     .timestamp_millis_opt(a)
@@ -93,8 +87,6 @@ pub(super) async fn load(
                     - i64::from(t.timestamp_subsec_millis()))
                 .min(end);
                 hours[t.hour() as usize] += b - a;
-                category_hours.entry(category.clone()).or_insert([0; 24])[t.hour() as usize] +=
-                    b - a;
                 a = b;
             }
             let entry = totals.entry(key).or_insert((name, 0));
@@ -155,7 +147,6 @@ pub(super) async fn load(
         durations[id] += hi - lo;
         groups.insert(r.exe_name.clone(), (id, hi, continuity));
         records.push(HistoryRecord {
-            category: source.category.clone(),
             key: source.key.clone(),
             name: source.name.clone(),
             start: lo,
@@ -179,7 +170,5 @@ pub(super) async fn load(
         colors,
         custom_colors,
         hours,
-        category_hours,
-        categories: categories.into_iter().collect(),
     })
 }

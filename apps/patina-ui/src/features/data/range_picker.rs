@@ -268,10 +268,7 @@ impl DataPage {
                 locale,
                 match target {
                     RangeTarget::Overview => "accessibility.data.trendRange",
-                    RangeTarget::Destination => match self.data_kind {
-                        SeriesKind::App => "accessibility.data.appTrendRange",
-                        SeriesKind::Category => "accessibility.data.categoryTrendRange",
-                    },
+                    RangeTarget::Destination => "accessibility.data.appTrendRange",
                 },
             ))
             .relative()

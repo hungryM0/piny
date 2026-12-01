@@ -1,14 +1,12 @@
-use super::{Today, content_card, regular_caption};
+use super::{Today, TodaySnapshot, content_card, regular_caption};
 use crate::features::{format::duration, page_controls::label};
 use gpui_kit::{prelude::*, *};
 use patina_activity_model::{DaySummary, Locale, format_text, text};
-use quietpro::{
-    CARD_TITLE_GAP, HOURLY_PLOT_MIN_HEIGHT, HourlyBar, HourlyChart, HourlySegment, heading,
-};
+use quietpro::{CARD_TITLE_GAP, HOURLY_PLOT_MIN_HEIGHT, HourlyBar, HourlyChart, heading};
 use quietpro::{Palette, activity_display_color};
 
 pub(super) fn focus(
-    data: Option<&DaySummary>,
+    snapshot: Option<&TodaySnapshot>,
     locale: Locale,
     content_width: f32,
     colors: Palette,
@@ -19,9 +17,10 @@ pub(super) fn focus(
         .role(Role::Group)
         .accessibility_id("today-focus-panel")
         .child(heading(text(locale, "dashboard.focusShare")).mb(px(CARD_TITLE_GAP)));
-    let Some(data) = data else {
+    let Some(snapshot) = snapshot else {
         return panel;
     };
+    let data = &snapshot.summary;
     let limit = if content_width >= 440. { 6 } else { 4 };
     let compact = content_width < 320.;
     let donut_size = if compact {
@@ -30,27 +29,23 @@ pub(super) fn focus(
         quietpro::DONUT_SIZE
     };
     let mut slices: Vec<_> = data
-        .categories
+        .apps
         .iter()
         .take(limit)
-        .map(|c| {
+        .map(|app| {
+            let icon = snapshot.icons.get(&app.key).and_then(|icon| icon.color);
             (
-                c.label.clone(),
-                c.duration_ms,
-                activity_display_color(c.color, colors.panel, dark),
-                c.id == "anonymous",
+                app.name.clone(),
+                app.duration_ms,
+                activity_display_color(app.source_color(icon), colors.panel, dark),
+                app.anonymous,
             )
         })
         .collect();
-    let rest: i64 = data
-        .categories
-        .iter()
-        .skip(limit)
-        .map(|c| c.duration_ms)
-        .sum();
+    let rest: i64 = data.apps.iter().skip(limit).map(|c| c.duration_ms).sum();
     if rest > 0 {
         slices.push((
-            text(locale, "hourlyActivityChart.remainingCategories"),
+            text(locale, "dashboard.remainingApps"),
             rest,
             activity_display_color(u32::from(colors.secondary) >> 8, colors.panel, dark),
             false,
@@ -202,56 +197,15 @@ fn hourly_duration(ms: i64) -> String {
 }
 
 impl Today {
-    pub(super) fn hourly(
-        &self,
-        data: &DaySummary,
-        wide: bool,
-        colors: Palette,
-        dark: bool,
-    ) -> HourlyChart {
-        let grouped = self.client.navigation.get().hourly_by_category;
+    pub(super) fn hourly(&self, data: &DaySummary, colors: Palette, dark: bool) -> HourlyChart {
         let locale = self.client.locale.get();
-        let category_colors: Vec<_> = data
-            .categories
-            .iter()
-            .map(|category| {
-                (
-                    category,
-                    activity_display_color(category.color, colors.panel, dark),
-                )
-            })
-            .collect();
-        let remaining_color =
-            activity_display_color(u32::from(colors.secondary) >> 8, colors.panel, dark);
         let total_color = activity_display_color(u32::from(colors.accent) >> 8, colors.panel, dark);
         let bars = std::array::from_fn(|hour| {
-            let mut segments: Vec<_> = category_colors
+            let ms: i64 = data
+                .apps
                 .iter()
-                .map(|(c, color)| {
-                    (
-                        c.hourly_duration_ms[hour],
-                        c.label.clone(),
-                        *color,
-                        c.id == "anonymous",
-                    )
-                })
-                .filter(|(ms, _, _, _)| *ms > 0)
-                .collect();
-            segments.sort_by_key(|s| s.0);
-            let ms: i64 = segments.iter().map(|s| s.0).sum();
-            let limit = if wide { 6 } else { 4 };
-            if segments.len() > limit {
-                let rest = segments.drain(..segments.len() - limit).map(|s| s.0).sum();
-                segments.insert(
-                    0,
-                    (
-                        rest,
-                        text(locale, "hourlyActivityChart.remainingCategories"),
-                        remaining_color,
-                        false,
-                    ),
-                );
-            }
+                .map(|app| app.hourly_duration_ms[hour])
+                .sum();
             HourlyBar {
                 label: format!(
                     "{hour:02}:00 ･ {} {}",
@@ -259,20 +213,6 @@ impl Today {
                     hourly_duration(ms)
                 ),
                 fraction: ms as f32 / 3_600_000.,
-                segments: if grouped {
-                    segments
-                        .into_iter()
-                        .map(|(part_ms, label, color, dotted)| HourlySegment {
-                            label,
-                            value: hourly_duration(part_ms),
-                            fraction: part_ms as f32 / ms as f32,
-                            color,
-                            dotted,
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                },
             }
         });
         HourlyChart {

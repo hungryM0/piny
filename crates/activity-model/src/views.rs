@@ -1,5 +1,5 @@
 pub mod analysis;
-pub mod classification;
+pub mod app_management;
 pub mod dav;
 pub mod deletion;
 pub mod history;

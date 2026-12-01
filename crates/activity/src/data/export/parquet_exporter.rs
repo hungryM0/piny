@@ -1,7 +1,7 @@
 use super::common::{
-    current_time_ms, field_type, load_export_classification, load_rows, replace_output_file,
-    resolve_export_fields, unique_temp_path, ExportClassification, ExportFieldType, ExportRows,
-    ExportTimeFilter, ExportValue,
+    current_time_ms, field_type, load_export_locale, load_rows, replace_output_file,
+    resolve_export_fields, unique_temp_path, ExportFieldType, ExportRows, ExportTimeFilter,
+    ExportValue,
 };
 use arrow::array::{Float64Array, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
@@ -19,7 +19,7 @@ pub async fn export_to_parquet(
     end_time: Option<i64>,
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
-    let classification = load_export_classification(pool).await?;
+    let locale = load_export_locale(pool).await?;
     let filter = ExportTimeFilter {
         start_time,
         end_time,
@@ -28,7 +28,7 @@ pub async fn export_to_parquet(
 
     let rows = load_rows(pool, filter).await?;
     let total_rows = rows.len() as u64;
-    let batch = build_record_batch(&rows, parquet_schema(&fields), &classification)?;
+    let batch = build_record_batch(&rows, parquet_schema(&fields), locale)?;
 
     let temp_path = unique_temp_path(output_path, "parquet")?;
     let write_result = (|| -> Result<(), String> {
@@ -67,9 +67,6 @@ fn field_is_always_not_null(name: &str) -> bool {
     matches!(
         name,
         "record_type"
-            | "category"
-            | "category_id"
-            | "category_color"
             | "start_time"
             | "local_date"
             | "local_week"
@@ -99,13 +96,11 @@ fn parquet_schema(fields: &[&str]) -> Schema {
 fn build_record_batch(
     rows: &ExportRows,
     schema: Schema,
-    classification: &ExportClassification,
+    locale: crate::Locale,
 ) -> Result<RecordBatch, String> {
     let mut columns: Vec<Arc<dyn arrow::array::Array>> = Vec::with_capacity(schema.fields().len());
     for field in schema.fields() {
-        let values = rows
-            .iter()
-            .map(|row| row.value(field.name(), classification));
+        let values = rows.iter().map(|row| row.value(field.name(), locale));
         let array: Arc<dyn arrow::array::Array> = match field.data_type() {
             DataType::Utf8 => Arc::new(StringArray::from(
                 values

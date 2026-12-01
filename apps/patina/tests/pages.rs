@@ -1,11 +1,9 @@
-#[path = "pages/category_manager.rs"]
-mod category_manager;
+#[path = "pages/app_color.rs"]
+mod app_color;
+#[path = "pages/app_delete.rs"]
+mod app_delete;
 #[path = "../../../crates/test-support/children.rs"]
 mod children;
-#[path = "pages/classification_color.rs"]
-mod classification_color;
-#[path = "pages/classification_delete.rs"]
-mod classification_delete;
 #[path = "pages/data_range.rs"]
 mod data_range;
 #[path = "../../../crates/test-support/windows.rs"]
@@ -44,41 +42,11 @@ use windows::{
 
 use std::path::PathBuf;
 
-fn classification_filter_counts(hwnd: HWND) -> Option<[usize; 3]> {
-    let labels: Vec<_> = controls(hwnd)
-        .ok()?
-        .into_iter()
-        .filter_map(|el| unsafe {
-            (el.CurrentControlType().ok()? == UIA_RadioButtonControlTypeId)
-                .then(|| el.CurrentName().ok().map(|name| name.to_string()))
-                .flatten()
-        })
-        .collect();
-    let count = |prefix: &str| {
-        labels
-            .iter()
-            .find_map(|label| label.strip_prefix(prefix)?.strip_suffix(')')?.parse().ok())
-    };
-    Some([
-        count("All (")?,
-        count("Classified (")?,
-        count("Unclassified (")?,
-    ])
-}
-
 fn button(hwnd: HWND, label: &str) -> Option<IUIAutomationElement> {
     controls(hwnd).ok()?.into_iter().rev().find(|el| unsafe {
         el.CurrentControlType().ok() == Some(UIA_ButtonControlTypeId)
             && el.CurrentName().is_ok_and(|n| n == label)
     })
-}
-fn select_list_option(option: &IUIAutomationElement) -> Result<(), Error> {
-    unsafe {
-        option
-            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?
-            .Select()?;
-    }
-    Ok(())
 }
 fn assert_control_height(
     hwnd: HWND,
@@ -459,100 +427,31 @@ fn check_history_hourly(hwnd: HWND) -> Result<(), Error> {
                 .flatten()
         })
     };
-    for grouped in [false, true] {
-        let mode = if grouped {
-            "Show total activity"
-        } else {
-            "Show by category"
-        };
-        let toggle = wait("history hourly mode", || named(hwnd, mode))?;
-        let pressed = unsafe {
-            toggle
-                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?
-                .CurrentToggleState()?
-        };
-        assert_eq!(
-            pressed,
-            if grouped {
-                ToggleState_On
-            } else {
-                ToggleState_Off
-            }
-        );
-        let hour = wait("history first active hour", || {
-            controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-                el.CurrentName()
-                    .is_ok_and(|s| s.to_string().starts_with("00:00 ･ Active "))
-                    && el.CurrentControlType().ok() != Some(UIA_ToolTipControlTypeId)
-            })
-        })?;
-        unsafe {
-            PostMessageW(
-                Some(hwnd),
-                WM_MOUSEMOVE,
-                WPARAM(0),
-                client_center(hwnd, &hour)?,
-            )?;
-        }
-        let tip = wait("history hour hover tooltip", || {
-            tooltip().filter(|s| s.starts_with("00:00 ･ Active "))
-        })?;
-        assert_eq!(tip.contains('\n'), grouped, "{tip}");
-        unsafe {
-            PostMessageW(
-                Some(hwnd),
-                WM_MOUSEMOVE,
-                WPARAM(0),
-                client_center(hwnd, &toggle)?,
-            )?;
-        }
-        wait("history hour pointer leaves", || {
-            tooltip().is_none().then_some(())
-        })?;
-        let icon_tip = wait("history icon hover tooltip", || {
-            controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-                el.CurrentControlType().ok() == Some(UIA_ToolTipControlTypeId)
-                    && el.CurrentName().is_ok_and(|name| name == mode)
-            })
-        })?;
-        let (button_rect, tip_rect) = unsafe {
-            (
-                toggle.CurrentBoundingRectangle()?,
-                icon_tip.CurrentBoundingRectangle()?,
-            )
-        };
-        assert!(tip_rect.bottom <= button_rect.top);
-        let button_center = (button_rect.left + button_rect.right) / 2;
-        assert!(tip_rect.left <= button_center && button_center <= tip_rect.right);
-        unsafe {
-            hour.SetFocus()?;
-        }
-        wait("history hour focus tooltip", &tooltip)?;
-        key(hwnd, 27)?;
-        wait("history hour Escape", || tooltip().is_none().then_some(()))?;
-        unsafe {
-            toggle.SetFocus()?;
-        }
-        let empty = named(hwnd, "02:00 ･ Active 0s").ok_or("missing empty history hour")?;
-        assert!(!unsafe { empty.CurrentIsKeyboardFocusable()? }.as_bool());
-        activate_control(hwnd, &toggle, false)?;
+    let hour = wait("history first active hour", || {
+        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+            el.CurrentName()
+                .is_ok_and(|s| s.to_string().starts_with("00:00 ･ Active "))
+                && el.CurrentControlType().ok() != Some(UIA_ToolTipControlTypeId)
+        })
+    })?;
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            client_center(hwnd, &hour)?,
+        )?;
     }
-    let locale = patina_activity::Locale::EnUs;
-    navigate_sidebar(hwnd, locale, "dashboard.title")?;
-    let total_mode = wait("Today inherits total mode from History", || {
-        button(hwnd, "Show by category")
+    let tip = wait("history hour hover tooltip", || {
+        tooltip().filter(|s| s.starts_with("00:00 ･ Active "))
     })?;
-    activate_control(hwnd, &total_mode, false)?;
-    navigate_sidebar(hwnd, locale, "history.title")?;
-    let category_mode = wait("History inherits category mode from Today", || {
-        button(hwnd, "Show total activity")
-    })?;
-    activate_control(hwnd, &category_mode, false)?;
-    navigate_sidebar(hwnd, locale, "dashboard.title")?;
-    wait("Today follows the change back to total in History", || {
-        button(hwnd, "Show by category")
-    })?;
-    navigate_sidebar(hwnd, locale, "history.title")?;
+    assert!(!tip.contains('\n'));
+    unsafe { hour.SetFocus()? };
+    wait("history hour focus tooltip", &tooltip)?;
+    key(hwnd, 27)?;
+    wait("history hour Escape", || tooltip().is_none().then_some(()))?;
+    let empty = named(hwnd, "02:00 ･ Active 0s").ok_or("missing empty history hour")?;
+    assert!(!unsafe { empty.CurrentIsKeyboardFocusable()? }.as_bool());
     Ok(())
 }
 
@@ -653,17 +552,12 @@ fn history_navigation() -> Result<(), Error> {
     };
     assert!(tip_rect.bottom <= segment_rect.top);
     check_history_hourly(hwnd)?;
-    select_segment(hwnd, "Categories")?;
-    wait("category distribution", || named(hwnd, "Office"))?;
-    select_segment(hwnd, "Apps")?;
     click(hwnd, "Previous day")?;
     let previous = now.date_naive().pred_opt().unwrap().to_string();
     wait("previous date", || named(hwnd, &previous))?;
     wait("midnight clipping", || includes("30m").then_some(()))?;
     click(hwnd, "Next day")?;
     wait("today date", || named(hwnd, &date))?;
-    click(hwnd, "Currently showing Apps; switch to Categories")?;
-    click(hwnd, "Currently showing Categories; switch to Apps")?;
     history_timeline::check_zoom(hwnd)?;
     click(hwnd, "Open timeline")?;
     history_timeline::check_records(hwnd)?;
@@ -854,10 +748,6 @@ fn data_navigation() -> Result<(), Error> {
     wait("changed range preserves app", || {
         named(hwnd, "Total ･ 1h 15m")
     })?;
-    select_segment(hwnd, "Categories")?;
-    press(hwnd, "Office")?;
-    wait("category total", || named(hwnd, "Total ･ 20m"))?;
-    select_segment(hwnd, "Apps")?;
     press(hwnd, "Studio")?;
     history_timeline::open_icon_details(hwnd, "Studio")?;
     press(hwnd, "Previous day")?;
@@ -915,7 +805,7 @@ fn data_navigation() -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
-fn classification_navigation() -> Result<(), Error> {
+fn app_management_navigation() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
@@ -938,7 +828,7 @@ fn classification_navigation() -> Result<(), Error> {
             .execute(&mut conn).await?;
         Ok::<_, Error>(())
     })?;
-    let stderr = root.path().join("classification.log");
+    let stderr = root.path().join("app_management.log");
     let mut host = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
@@ -948,26 +838,16 @@ fn classification_navigation() -> Result<(), Error> {
     );
     let pid = host.0.id();
     let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Classification")?;
+    click(hwnd, "App Management")?;
     wait("one card for Studio", || {
         (names(hwnd)
             .iter()
-            .filter(|n| n.as_str() == "Category ･ Studio")
+            .filter(|n| n.as_str() == "Studio")
             .count()
             == 1)
             .then_some(())
     })
     .map_err(|e| format!("{e}: {}", fs::read_to_string(&stderr).unwrap_or_default()))?;
-    let classification_counts = || classification_filter_counts(hwnd);
-    let initial_counts = wait("classification totals displayed", classification_counts)?;
-    assert_eq!(initial_counts[0], initial_counts[1] + initial_counts[2]);
-    assert_eq!(
-        initial_counts[0],
-        names(hwnd)
-            .iter()
-            .filter(|name| name.starts_with("Category ･ "))
-            .count()
-    );
     let app_image = |name: &str| {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(UIA_ImageControlTypeId)
@@ -983,18 +863,7 @@ fn classification_navigation() -> Result<(), Error> {
     })?;
     let rect = unsafe { image.CurrentBoundingRectangle()? };
     assert!(rect.right > rect.left && rect.bottom > rect.top);
-    let category_control = |name: &str| {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_ComboBoxControlTypeId)
-                && el.CurrentName().is_ok_and(|n| n == name)
-        })
-    };
-    let category_option = |name: &str| {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_ListItemControlTypeId)
-                && el.CurrentName().is_ok_and(|n| n == name)
-        })
-    };
+    let app_control = |name: &str| named(hwnd, name);
     let search = wait("application search input", || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
@@ -1003,22 +872,17 @@ fn classification_navigation() -> Result<(), Error> {
     })?;
     let search_value: IUIAutomationValuePattern =
         unsafe { search.GetCurrentPatternAs(UIA_ValuePatternId)? };
-    let other_app = names(hwnd)
-        .into_iter()
-        .find(|name| name.starts_with("Category ･ ") && name != "Category ･ Studio")
-        .ok_or("fixture needs an app besides Studio")?;
+    let other_app = "Writer";
     unsafe {
         search.SetFocus()?;
         search_value.SetValue(&"Studio".into())?;
     }
     wait("search filters application cards", || {
-        (category_control("Category ･ Studio").is_some() && category_control(&other_app).is_none())
-            .then_some(())
+        (app_control("Studio").is_some() && app_control(other_app).is_none()).then_some(())
     })?;
-    assert_eq!(classification_counts(), Some(initial_counts));
     click(hwnd, "Clear search")?;
     wait("clear restores application cards", || unsafe {
-        (search_value.CurrentValue().ok()?.is_empty() && category_control(&other_app).is_some())
+        (search_value.CurrentValue().ok()?.is_empty() && app_control(other_app).is_some())
             .then_some(())
     })?;
     unsafe { PostMessageW(Some(hwnd), WM_CHAR, WPARAM('s' as usize), LPARAM(1))? };
@@ -1027,7 +891,7 @@ fn classification_navigation() -> Result<(), Error> {
     })?;
     click(hwnd, "Clear search")?;
     wait("second clear restores cards", || unsafe {
-        (search_value.CurrentValue().ok()?.is_empty() && category_control(&other_app).is_some())
+        (search_value.CurrentValue().ok()?.is_empty() && app_control(other_app).is_some())
             .then_some(())
     })?;
     let outside = LPARAM(client_center(hwnd, &search)?.0 - (48 << 16));
@@ -1054,78 +918,13 @@ fn classification_navigation() -> Result<(), Error> {
     })?;
     click(hwnd, "Clear search")?;
     wait("search restored after blur check", || {
-        category_control(&other_app)
-    })?;
-    let category = wait("application category dropdown", || {
-        category_control("Category ･ Studio")
-    })?;
-    assert_control_height(hwnd, &category, 28)?;
-    for (label, height) in [("Cancel", 32), ("Save", 32), ("Manage", 28)] {
-        assert_control_height(hwnd, &wait(label, || button(hwnd, label))?, height)?;
-    }
-    activate_control(hwnd, &category, true)?;
-    wait("category options open", || category_option("Office"))?;
-    assert!(
-        button(hwnd, "Apply").is_none(),
-        "classification must not open the rule editor"
-    );
-    key(hwnd, 0x1b)?;
-    wait("Escape dismisses category options", || {
-        category_option("Office").is_none().then_some(())
-    })?;
-    assert!(!unsafe { button(hwnd, "Save").unwrap().CurrentIsEnabled()? }.as_bool());
-    activate_control(hwnd, &category, false)?;
-    let office = wait("Office option", || category_option("Office"))?;
-    activate_control(hwnd, &office, false)?;
-    wait("category selected without a dialog", || {
-        (category_option("Office").is_none()
-            && button(hwnd, "Apply").is_none()
-            && unsafe { button(hwnd, "Cancel")?.CurrentIsEnabled().ok()?.as_bool() })
-        .then_some(())
-    })?;
-    wait("category draft updates totals", || {
-        (classification_counts() == Some(initial_counts)).then_some(())
-    })?;
-    let toast = wait("classification unsaved toast", || {
-        named(hwnd, "Unsaved changes")
-    })?;
-    let toast_bounds = unsafe { toast.CurrentBoundingRectangle()? };
-    let mut window_bounds = RECT::default();
-    unsafe { GetWindowRect(hwnd, &mut window_bounds)? };
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.;
-    assert!((toast_bounds.top - window_bounds.top) as f32 <= 64. * scale);
-    assert!((window_bounds.right - toast_bounds.right) as f32 <= 24. * scale);
-    click(hwnd, "Cancel")?;
-    wait("category draft cancelled", || unsafe {
-        (!button(hwnd, "Cancel")?.CurrentIsEnabled().ok()?.as_bool()).then_some(())
-    })?;
-    wait("cancel restores classification totals", || {
-        (classification_counts() == Some(initial_counts)).then_some(())
-    })?;
-    wait("cancel removes unsaved toast", || {
-        named(hwnd, "Unsaved changes").is_none().then_some(())
-    })?;
-    activate_control(hwnd, &category, true)?;
-    let office = wait("Office after cancel", || category_option("Office"))?;
-    assert!(
-        !unsafe {
-            office
-                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
-                    UIA_SelectionItemPatternId,
-                )?
-                .CurrentIsSelected()?
-        }
-        .as_bool()
-    );
-    select_list_option(&office)?;
-    wait("category menu closed", || {
-        category_option("Office").is_none().then_some(())
+        app_control(other_app)
     })?;
     unsafe {
         search_value.SetValue(&"Studio".into())?;
     }
     wait("Studio isolated for rename", || {
-        category_control(&other_app).is_none().then_some(())
+        app_control(other_app).is_none().then_some(())
     })?;
     click(hwnd, "Edit app name")?;
     let field = wait("rename input", || {
@@ -1164,7 +963,7 @@ fn classification_navigation() -> Result<(), Error> {
         })
     };
     wait("Escape discards only the name edit", || {
-        (rename_field().is_none() && category_control("Category ･ Studio").is_some()).then_some(())
+        (rename_field().is_none() && app_control("Studio").is_some()).then_some(())
     })?;
     key(hwnd, 13)?;
     let field = wait("Enter on restored pencil reopens name input", rename_field)?;
@@ -1174,9 +973,7 @@ fn classification_navigation() -> Result<(), Error> {
         input.SetValue(&"  Studio Review  ".into())?;
     }
     key(hwnd, 13)?;
-    wait("renamed draft applied", || {
-        category_control("Category ･ Studio Review")
-    })?;
+    wait("renamed draft applied", || app_control("Studio Review"))?;
     click(hwnd, "Edit app name")?;
     let field = wait("name input for blur", rename_field)?;
     unsafe {
@@ -1186,8 +983,7 @@ fn classification_navigation() -> Result<(), Error> {
     }
     activate_control(hwnd, &search, false)?;
     wait("blur applies only the name", || {
-        (rename_field().is_none() && category_control("Category ･ Studio Temporary").is_some())
-            .then_some(())
+        (rename_field().is_none() && app_control("Studio Temporary").is_some()).then_some(())
     })?;
     click(hwnd, "Edit app name")?;
     let field = wait("name input before outside click", rename_field)?;
@@ -1199,8 +995,7 @@ fn classification_navigation() -> Result<(), Error> {
     let filename = wait("application identity trigger", || named(hwnd, "studio.exe"))?;
     activate_control(hwnd, &filename, false)?;
     wait("clicking identity commits and closes rename", || {
-        (rename_field().is_none() && category_control("Category ･ Studio Outside").is_some())
-            .then_some(())
+        (rename_field().is_none() && app_control("Studio Outside").is_some()).then_some(())
     })?;
     wait("identity opens application links", || {
         button(hwnd, "Add application")
@@ -1230,7 +1025,7 @@ fn classification_navigation() -> Result<(), Error> {
             client_center(hwnd, &titles)?,
         )?;
     }
-    let title_tip = wait("classification policy tooltip", || {
+    let title_tip = wait("app policy tooltip", || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(UIA_ToolTipControlTypeId)
                 && el.CurrentName().is_ok_and(|name| name == "Record titles")
@@ -1242,7 +1037,7 @@ fn classification_navigation() -> Result<(), Error> {
     activate_control(hwnd, &titles, false)?;
     wait("outside card action retains committed name", || {
         (rename_field().is_none()
-            && category_control("Category ･ Studio Card Action").is_some()
+            && app_control("Studio Card Action").is_some()
             && title_state().is_some_and(|state| state != original_titles))
         .then_some(())
     })?;
@@ -1258,9 +1053,7 @@ fn classification_navigation() -> Result<(), Error> {
             .SetValue(&"Studio Review".into())?;
     }
     key(hwnd, 13)?;
-    wait("final name draft", || {
-        category_control("Category ･ Studio Review")
-    })?;
+    wait("final name draft", || app_control("Studio Review"))?;
     click(hwnd, "Clear search")?;
     press(hwnd, "Save")?;
     wait("saved app", || {
@@ -1272,55 +1065,10 @@ fn classification_navigation() -> Result<(), Error> {
         button(hwnd, "View details for Studio Review")
     })
     .map_err(|e| format!("{e}; nodes {:?}", names(hwnd)))?;
-    click(hwnd, "Classification")?;
-    wait("stored category", || {
-        category_control("Category ･ Studio Review")
-    })?;
+    click(hwnd, "App Management")?;
+    wait("stored application name", || app_control("Studio Review"))?;
     wait("icon survives rename and page reload", || {
         app_image("Studio Review")
-    })?;
-    let category_filter = wait("category filter dropdown", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_ComboBoxControlTypeId)
-                && el
-                    .CurrentName()
-                    .is_ok_and(|name| name == "Filter by category")
-        })
-    })?;
-    let card_count = || {
-        names(hwnd)
-            .iter()
-            .filter(|n| n.starts_with("Category ･ "))
-            .count()
-    };
-    let all_card_count = card_count();
-    activate_control(hwnd, &category_filter, false)?;
-    let office = wait("Office filter option", || category_option("Office"))?;
-    select_list_option(&office)?;
-    wait("category dropdown filters applications", || {
-        (category_control("Category ･ Studio Review").is_some()
-            && card_count() < all_card_count
-            && category_option("Office").is_none())
-        .then_some(())
-    })?;
-    activate_control(hwnd, &category_filter, true)?;
-    let office = wait("selected Office option", || category_option("Office"))?;
-    assert!(unsafe {
-        office
-            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?
-            .CurrentIsSelected()?
-            .as_bool()
-    });
-    key(hwnd, 0x1b)?;
-    wait("Escape closes category menu", || {
-        category_option("Office").is_none().then_some(())
-    })?;
-    activate_control(hwnd, &category_filter, true)?;
-    wait("category menu reopened", || category_option("All"))?;
-    key(hwnd, 0x24)?;
-    key(hwnd, 13)?;
-    wait("keyboard restores all categories", || {
-        (card_count() == all_card_count).then_some(())
     })?;
     let segment = |name: &str| {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
@@ -1334,62 +1082,13 @@ fn classification_navigation() -> Result<(), Error> {
         let selection = anonymous
             .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
             .ok()?;
-        (selection.CurrentIsSelected().ok()?.as_bool()
-            && category_control("Category ･ Studio Review").is_none())
-        .then_some(())
+        (selection.CurrentIsSelected().ok()?.as_bool() && app_control("Studio Review").is_none())
+            .then_some(())
     })?;
-    let unclassified = wait("Unclassified segment", || {
-        segment(&format!("Unclassified ({})", classification_counts()?[2]))
-    })?;
-    activate_control(hwnd, &unclassified, false)?;
-    wait("unclassified filter hides the Office app", || unsafe {
-        let selection = unclassified
-            .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-            .ok()?;
-        (selection.CurrentIsSelected().ok()?.as_bool()
-            && category_control("Category ･ Studio Review").is_none())
-        .then_some(())
-    })?;
-    unsafe { unclassified.SetFocus()? };
+    unsafe { anonymous.SetFocus()? };
     key(hwnd, 0x25)?;
-    wait(
-        "Left selects Classified and restores the Office app",
-        || category_control("Category ･ Studio Review"),
-    )?;
-    click(hwnd, "Manage")?;
-    click(hwnd, "New category")?;
-    let entry = wait("category name field", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
-                && el.CurrentName().is_ok_and(|s| s == "New category name")
-        })
-    })?;
-    let input: IUIAutomationValuePattern =
-        unsafe { entry.GetCurrentPatternAs(UIA_ValuePatternId)? };
-    unsafe {
-        input.SetValue(&"Research".into())?;
-    }
-    click(hwnd, "Apply")?;
-    wait("category editor closed", || {
-        button(hwnd, "Apply").is_none().then_some(())
-    })?;
-    click(hwnd, "Close")?;
-    press(hwnd, "Save")?;
-    let category = wait("renamed app category ready after save", || {
-        named(hwnd, "Saved")?;
-        category_control("Category ･ Studio Review")
-            .filter(|el| unsafe { el.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
-    })?;
-    activate_control(hwnd, &category, true)
-        .map_err(|e| format!("open category after save: {e}"))?;
-    let research = wait("custom category option", || category_option("Research"))?;
-    select_list_option(&research)?;
-    wait("custom category assigned", || {
-        category_option("Research").is_none().then_some(())
-    })?;
-    click(hwnd, "Save")?;
-    wait("assigned new category", || {
-        button(hwnd, "Save").filter(|b| unsafe { b.CurrentIsEnabled().is_ok_and(|v| !v.as_bool()) })
+    wait("Left returns to tracked apps", || {
+        app_control("Studio Review")
     })?;
     let before = rt.block_on(async {
         let mut conn =
@@ -1414,7 +1113,7 @@ fn classification_navigation() -> Result<(), Error> {
     wait("one application before final rename", || {
         (names(hwnd)
             .iter()
-            .filter(|n| n.starts_with("Category ･ "))
+            .filter(|n| n.as_str() == "Edit app name")
             .count()
             == 1)
             .then_some(())
@@ -1428,8 +1127,7 @@ fn classification_navigation() -> Result<(), Error> {
     }
     click(hwnd, "Cancel")?;
     wait("page Cancel discards inline draft", || {
-        (rename_field().is_none() && category_control("Category ･ Studio Review").is_some())
-            .then_some(())
+        (rename_field().is_none() && app_control("Studio Review").is_some()).then_some(())
     })?;
     click(hwnd, "Edit app name")?;
     let field = wait("inline editor for direct save", rename_field)?;
@@ -1455,7 +1153,7 @@ fn classification_navigation() -> Result<(), Error> {
                 .ok()?;
                 let after: serde_json::Value = serde_json::from_str(&raw).ok()?;
                 (after["displayName"] == "Studio 新名称"
-                    && ["category", "color", "track", "captureTitle"]
+                    && ["color", "track", "captureTitle"]
                         .iter()
                         .all(|key| after[key] == before[key]))
                 .then_some(())
@@ -1463,81 +1161,6 @@ fn classification_navigation() -> Result<(), Error> {
         },
     )?;
     command(window(pid, w!("Patina Tray")).unwrap(), 2)?;
-    assert!(wait("exit", || host.0.try_wait().ok().flatten())?.success());
-    Ok(())
-}
-
-#[test]
-#[ignore = "isolated Win32 desktop"]
-fn classification_totals() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
-        return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
-    let dir = root.path().join(patina::PROFILE_DIRECTORY);
-    fs::create_dir(&dir)?;
-    seed(&dir.join("patina.db"))?;
-    let mut host = TestChild(
-        Command::new(env!("CARGO_BIN_EXE_patina"))
-            .env("PATINA_PROFILE_PARENT", root.path())
-            .env_remove("PATINA_DEV_SESSION")
-            .arg("--today")
-            .spawn()?,
-    );
-    let pid = host.0.id();
-    let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Classification")?;
-    let totals = |expected| -> Result<(), Error> {
-        wait("classification counts match current records", || {
-            (classification_filter_counts(hwnd) == Some(expected)).then_some(())
-        })
-        .map_err(|err| {
-            format!(
-                "{err}: expected {expected:?}, observed {:?}",
-                classification_filter_counts(hwnd)
-            )
-        })?;
-        Ok(())
-    };
-    totals([2, 2, 0])?;
-    classification_color::set(hwnd, "Search apps", "Studio")?;
-    totals([2, 2, 0])?;
-    let unclassify = || -> Result<(), Error> {
-        let category = wait("Studio category", || named(hwnd, "Category ･ Studio"))?;
-        activate_control(hwnd, &category, false)?;
-        let option = wait("Unclassified option", || {
-            controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-                el.CurrentControlType().ok() == Some(UIA_ListItemControlTypeId)
-                    && el.CurrentName().is_ok_and(|name| name == "Unclassified")
-            })
-        })?;
-        select_list_option(&option)?;
-        totals([2, 1, 1])
-    };
-    unclassify()?;
-    click(hwnd, "Cancel")?;
-    totals([2, 2, 0])?;
-    unclassify()?;
-    click(hwnd, "Save")?;
-    wait("classification saved", || unsafe {
-        (!button(hwnd, "Save")?.CurrentIsEnabled().ok()?.as_bool()).then_some(())
-    })?;
-    totals([2, 1, 1])?;
-    select_segment(hwnd, "Unclassified (1)")?;
-    wait("unclassified application shown", || {
-        named(hwnd, "Category ･ Studio")
-    })?;
-    click(hwnd, "Delete application")?;
-    wait("deletion confirmation ready", || {
-        named(hwnd, "Studio ･ studio.exe")?;
-        button(hwnd, "Delete application")
-            .filter(|b| unsafe { b.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
-    })?;
-    click(hwnd, "Delete application")?;
-    totals([1, 1, 0])?;
-    command(window(pid, w!("Patina Tray")).ok_or("missing host")?, 2)?;
     assert!(wait("exit", || host.0.try_wait().ok().flatten())?.success());
     Ok(())
 }
@@ -1950,11 +1573,11 @@ fn page_header_layout() -> Result<(), Error> {
         );
         Ok(())
     };
-    for page in ["History", "Data", "Classification", "Settings", "About"] {
+    for page in ["History", "Data", "App Management", "Settings", "About"] {
         click(hwnd, page)?;
         let actions: &[&str] = match page {
             "History" => &["Previous day", "Next day"],
-            "Classification" | "Settings" => &["Cancel", "Save"],
+            "App Management" | "Settings" => &["Cancel", "Save"],
             _ => &[],
         };
         check_header(page, actions)?;

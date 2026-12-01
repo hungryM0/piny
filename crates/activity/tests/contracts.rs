@@ -1,5 +1,3 @@
-#[path = "contracts/classification_color.rs"]
-mod classification_color;
 #[path = "../../test-support/recording.rs"]
 mod fixture;
 #[path = "contracts/storage.rs"]
@@ -127,11 +125,6 @@ fn detail_preferences_and_current_activity() -> Result<(), Error> {
     rt.block_on(async {
         assert_eq!(preferences.detail_zoom(None).await?, 24.0);
         assert_eq!(preferences.history_zoom(None).await?, 4.0);
-        assert_eq!(preferences.history_modes(None).await?, [0,0]);
-        preferences.history_modes(Some([1,1])).await?;
-        assert_eq!(preferences.history_modes(None).await?, [1,1]);
-        assert!(preferences.history_modes(Some([0,2])).await.is_err());
-        assert_eq!(preferences.history_modes(None).await?, [1,1]);
         preferences.history_zoom(Some(8.)).await?;
         preferences.detail_zoom(Some(8.2)).await?;
         assert_eq!(preferences.detail_zoom(None).await?, 8.2);
@@ -163,12 +156,11 @@ fn detail_preferences_and_current_activity() -> Result<(), Error> {
     );
     assert_eq!(rt.block_on(reopened.detail_zoom(None))?, 8.2);
     assert_eq!(rt.block_on(reopened.history_zoom(None))?, 8.0);
-    assert_eq!(rt.block_on(reopened.history_modes(None))?, [1, 1]);
     Ok(())
 }
 
 #[tokio::test]
-async fn classification_saves_and_unlinks_observed_helper_executables() -> Result<(), Error> {
+async fn app_management_saves_and_unlinks_observed_helper_executables() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let pool = patina_activity::open_database(&root.path().join("patina.db")).await?;
     let start = Local
@@ -190,12 +182,11 @@ async fn classification_saves_and_unlinks_observed_helper_executables() -> Resul
             .execute(&pool)
             .await?;
     }
-    let classification = patina_activity::Classification::new(pool.clone());
-    let rules = classification.load_classification_rules().await?;
+    let app_management = patina_activity::AppManagement::new(pool.clone());
+    let rules = app_management.load_app_rules().await?;
     let card = |exe: &str| rules.apps.iter().find(|a| a.exe == exe).unwrap();
     let mut parent = card("douyin.exe").clone();
     parent.name = "抖音".into();
-    parent.category = "video".into();
     let links = helpers
         .into_iter()
         .map(|exe| patina_activity::AppLinkEdit {
@@ -204,11 +195,9 @@ async fn classification_saves_and_unlinks_observed_helper_executables() -> Resul
             original: None,
         })
         .collect();
-    classification
-        .save_classification_rules(vec![parent], links, vec![])
-        .await?;
+    app_management.save_app_rules(vec![parent], links).await?;
 
-    let saved = classification.load_classification_rules().await?;
+    let saved = app_management.load_app_rules().await?;
     for helper in helpers {
         assert_eq!(
             saved.app_links.get(helper).map(String::as_str),
@@ -220,17 +209,14 @@ async fn classification_saves_and_unlinks_observed_helper_executables() -> Resul
         .await?;
     let group = day.apps.iter().find(|a| a.key == "douyin.exe").unwrap();
     assert_eq!(group.name, "抖音");
-    assert_eq!(group.category, "video");
     assert_eq!(group.duration_ms, 180_000);
     let unlink = patina_activity::AppLinkEdit {
         member: helpers[0].into(),
         original: saved.app_links.get(helpers[0]).cloned(),
         parent: None,
     };
-    classification
-        .save_classification_rules(vec![], vec![unlink], vec![])
-        .await?;
-    let reloaded = classification.load_classification_rules().await?;
+    app_management.save_app_rules(vec![], vec![unlink]).await?;
+    let reloaded = app_management.load_app_rules().await?;
     assert!(!reloaded.app_links.contains_key(helpers[0]));
     assert_eq!(
         reloaded.app_links.get(helpers[1]).map(String::as_str),
@@ -240,7 +226,7 @@ async fn classification_saves_and_unlinks_observed_helper_executables() -> Resul
 }
 
 #[test]
-fn classification_and_preferences_reject_stale_edits_without_partial_writes() -> Result<(), Error> {
+fn app_management_and_preferences_reject_stale_edits_without_partial_writes() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let db = root.path().join("patina.db");
     seed(&db)?;
@@ -248,10 +234,10 @@ fn classification_and_preferences_reject_stale_edits_without_partial_writes() ->
         .enable_all()
         .build()?;
     let pool = rt.block_on(patina_activity::open_database(&db))?;
-    let classification = patina_activity::Classification::new(pool.clone());
+    let app_management = patina_activity::AppManagement::new(pool.clone());
     let preferences = patina_activity::Preferences::new(pool, patina_activity::Locale::EnUs);
     rt.block_on(async {
-        let rules = classification.load_classification_rules().await?;
+        let rules = app_management.load_app_rules().await?;
         let mut studio = rules
             .apps
             .iter()
@@ -265,35 +251,31 @@ fn classification_and_preferences_reject_stale_edits_without_partial_writes() ->
             .unwrap()
             .clone();
         studio.name = "Draft".into();
-        writer.category = "missing-category".into();
-        assert!(classification
-            .save_classification_rules(vec![studio.clone(), writer], vec![], vec![])
+        writer.color = "invalid color".into();
+        assert!(app_management
+            .save_app_rules(vec![studio.clone(), writer], vec![])
             .await
             .is_err());
-        assert!(classification
-            .load_classification_rules()
+        assert!(app_management
+            .load_app_rules()
             .await?
             .apps
             .iter()
             .any(|a| a.name == "Studio"));
-        studio.category = "other".into();
-        classification
-            .save_classification_rules(vec![studio.clone()], vec![], vec![])
+        app_management
+            .save_app_rules(vec![studio.clone()], vec![])
             .await?;
-        let saved = classification.load_classification_rules().await?;
+        let saved = app_management.load_app_rules().await?;
         let saved = saved
             .apps
             .iter()
             .find(|rule| rule.exe == "studio.exe")
             .unwrap();
-        assert_eq!(saved.category, "other");
         let raw: serde_json::Value = serde_json::from_str(saved.original.as_deref().unwrap())?;
-        assert_eq!(raw["category"], "other");
+        assert_eq!(raw["displayName"], "Draft");
         studio.name = "Stale".into();
         assert!(matches!(
-            classification
-                .save_classification_rules(vec![studio], vec![], vec![])
-                .await,
+            app_management.save_app_rules(vec![studio], vec![]).await,
             Err(patina_activity::ActivityError::Conflict(_))
         ));
         let old = preferences.preferences().await?;
@@ -328,7 +310,7 @@ fn classification_and_preferences_reject_stale_edits_without_partial_writes() ->
 }
 
 #[test]
-fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> Result<(), Error> {
+fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let db = root.path().join("patina.db");
     seed(&db)?;
@@ -337,7 +319,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         .build()?;
     let pool = rt.block_on(patina_activity::open_database(&db))?;
     let queries = patina_activity::ActivityQueries::new(pool.clone());
-    let classification = patina_activity::Classification::new(pool.clone());
+    let app_management = patina_activity::AppManagement::new(pool.clone());
     let noon = Local::now()
         .date_naive()
         .and_hms_opt(12, 0, 0)
@@ -346,11 +328,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         .earliest()
         .unwrap()
         .timestamp_millis();
-    let trends = rt.block_on(queries.trends(
-        Some((noon, noon)),
-        patina_activity::SeriesKind::App,
-        patina_activity::Locale::EnUs,
-    ))?;
+    let trends = rt.block_on(queries.trends(Some((noon, noon)), patina_activity::Locale::EnUs))?;
     let day_start = Local::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -377,12 +355,18 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         [15 * minute, 5 * minute]
     );
     assert!(data.apps[2].anonymous);
-    assert_eq!(data.apps[0].source_color(None), 0x4790cf);
+    assert_eq!(
+        data.apps[0].source_color(None),
+        patina_activity::default_app_color("studio.exe")
+    );
     assert_eq!(data.apps[0].source_color(Some(0x223344)), 0x223344);
     assert_eq!(data.apps[2].source_color(Some(0xff0000)), 0x8f98a8);
     let history =
         rt.block_on(queries.history(noon, None, false, patina_activity::Locale::EnUs, None))?;
-    assert_eq!(history.app_source_color("studio.exe", None), 0x4790cf);
+    assert_eq!(
+        history.app_source_color("studio.exe", None),
+        patina_activity::default_app_color("studio.exe")
+    );
     assert_eq!(
         history.app_source_color("studio.exe", Some(0x223344)),
         0x223344
@@ -391,20 +375,22 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         history.app_source_color("activity:anonymous", Some(0xff0000)),
         0x8f98a8
     );
-    rt.block_on(classification.edit_app(
+    rt.block_on(app_management.edit_app(
         "studio.exe".into(),
-        patina_activity::AppEdit::Category("office".into()),
+        patina_activity::AppEdit::Name("Studio Review".into()),
     ))?;
     assert!(rt
-        .block_on(classification.edit_app(
+        .block_on(app_management.edit_app(
             "activity:anonymous".into(),
-            patina_activity::AppEdit::Category("office".into())
+            patina_activity::AppEdit::Name("Studio Review".into())
         ))
         .is_err());
     let data = rt.block_on(read())?;
-    assert_eq!(data.categories[0].duration_ms, 65 * minute);
-    assert_eq!(data.apps[0].name, "Studio");
-    assert_eq!(data.apps[0].source_color(None), 0x6f7ae6);
+    assert_eq!(data.apps[0].name, "Studio Review");
+    assert_eq!(
+        data.apps[0].source_color(None),
+        patina_activity::default_app_color("studio.exe")
+    );
     assert_eq!(data.apps[0].source_color(Some(0x223344)), 0x223344);
     rt.block_on(async {
         let mut connection = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
@@ -422,13 +408,6 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         0xfefefe
     );
     assert_eq!(history.app_source_color("studio.exe", None), 0xfefefe);
-    let office = &data
-        .categories
-        .iter()
-        .find(|category| category.id == "office")
-        .unwrap()
-        .label;
-    assert_eq!(history.colors[office], 0x6f7ae6);
     rt.block_on(async {
         let mut connection = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
         sqlx::query("UPDATE settings SET value=json_remove(value, '$.color') WHERE key='__app_override::studio.exe'")
@@ -441,11 +420,13 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
         history.app_source_color("studio.exe", Some(0x223344)),
         0x223344
     );
-    assert_eq!(history.app_source_color("studio.exe", None), 0x6f7ae6);
-    assert_eq!(history.colors[office], 0x6f7ae6);
-    rt.block_on(classification.edit_app(
+    assert_eq!(
+        history.app_source_color("studio.exe", None),
+        patina_activity::default_app_color("studio.exe")
+    );
+    rt.block_on(app_management.edit_app(
         "writer.exe".into(),
-        patina_activity::AppEdit::Category("other".into()),
+        patina_activity::AppEdit::Name("Writer Review".into()),
     ))?;
     let data = rt.block_on(read())?;
     assert_eq!(
@@ -463,18 +444,20 @@ fn day_summary_splits_usage_at_midnight_and_reflects_classification_edits() -> R
             None,
         ),
     )?;
-    assert_eq!(history.app_source_color("studio.exe", None), 0x6f7ae6);
-    let rules = rt.block_on(
-        patina_activity::Classification::new(reopened.clone()).load_classification_rules(),
-    )?;
+    assert_eq!(
+        history.app_source_color("studio.exe", None),
+        patina_activity::default_app_color("studio.exe")
+    );
+    let rules =
+        rt.block_on(patina_activity::AppManagement::new(reopened.clone()).load_app_rules())?;
     assert_eq!(
         rules
             .apps
             .iter()
             .find(|app| app.exe == "writer.exe")
             .unwrap()
-            .category,
-        "other"
+            .name,
+        "Writer Review"
     );
     rt.block_on(reopened.close());
     Ok(())

@@ -6,19 +6,6 @@ pub struct ImportPreviewErrorDto {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportCategoryCandidateDto {
-    pub exe_name: String,
-    pub categories: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ImportClassificationMutation {
-    pub key: String,
-    pub value: Option<String>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewDto {
@@ -30,7 +17,6 @@ pub struct ImportPreviewDto {
     pub error_records: usize,
     pub exact_sessions: usize,
     pub hour_buckets: usize,
-    pub category_candidates: Vec<ImportCategoryCandidateDto>,
     pub errors: Vec<ImportPreviewErrorDto>,
 }
 

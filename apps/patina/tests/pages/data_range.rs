@@ -432,7 +432,7 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
     wait("overview loaded", || named(hwnd, "Total ･ 1h 40m"))?;
     overview_heat_layout(hwnd, activity_date)?;
     select_segment(hwnd, "Details")?;
-    for label in ["Apps", "Categories", "Daily", "Weekly"] {
+    for label in ["Daily", "Weekly"] {
         let option = wait(label, || segment(hwnd, label))?;
         super::assert_control_height(hwnd, &option, 28)?;
     }
@@ -576,7 +576,6 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
         heat_selected("Weekly").is_some(),
         "year switch must preserve granularity"
     );
-    select_segment(hwnd, "Categories")?;
     assert!(heat_selected("Weekly").is_some());
     let tray = window(host.0.id(), w!("Patina Tray")).ok_or("tray")?;
     command(tray, 2)?;
@@ -615,26 +614,17 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     let mut host = launch()?;
     let pid = host.0.id();
     let hwnd = wait("first main window", || main_window(pid))?;
-    click(hwnd, "Show by category")?;
-    wait("Today groups hourly activity", || {
-        button(hwnd, "Show total activity")
-    })?;
     labels(hwnd, ToggleState_Off)?;
     click(hwnd, "Navigation labels")?;
     labels(hwnd, ToggleState_On)?;
     click(hwnd, "Data")?;
     wait("default overview", || selected_segment(hwnd, "Overview"))?;
     select_segment(hwnd, "Details")?;
-    wait("default apps", || selected_segment(hwnd, "Apps"))?;
-    select_segment(hwnd, "Categories")?;
     click(hwnd, "Settings")?;
     wait("settings displayed", || named(hwnd, "Show tray icon"))?;
     click(hwnd, "Data")?;
     wait("details after page switch", || {
         selected_segment(hwnd, "Details")
-    })?;
-    wait("categories after page switch", || {
-        selected_segment(hwnd, "Categories")
     })?;
     let tray = wait("tray", || window(pid, w!("Patina Tray")))?;
     press(hwnd, "Close window")?;
@@ -644,9 +634,6 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     wait("details after tray reopen", || {
         selected_segment(hwnd, "Details")
     })?;
-    wait("categories after tray reopen", || {
-        selected_segment(hwnd, "Categories")
-    })?;
     labels(hwnd, ToggleState_On)?;
     command(tray, 2)?;
     assert!(wait("complete exit", || host.0.try_wait().ok().flatten())?.success());
@@ -655,9 +642,6 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     let hwnd = wait("restart", || main_window(pid))?;
     wait("details after restart", || {
         selected_segment(hwnd, "Details")
-    })?;
-    wait("categories after restart", || {
-        selected_segment(hwnd, "Categories")
     })?;
     labels(hwnd, ToggleState_On)?;
     click(hwnd, "Navigation labels")?;
@@ -674,12 +658,8 @@ fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
     })?;
     labels(hwnd, ToggleState_Off)?;
     select_segment(hwnd, "Details")?;
-    wait("overview retained the last detail kind", || {
-        selected_segment(hwnd, "Categories")
-    })?;
-    click(hwnd, "History")?;
-    wait("History restores Today's hourly mode after restart", || {
-        button(hwnd, "Show total activity")
+    wait("details can be reopened", || {
+        selected_segment(hwnd, "Details")
     })?;
     Ok(())
 }

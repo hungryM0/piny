@@ -27,7 +27,6 @@ struct ExternalExactSession {
     start_time: i64,
     end_time: i64,
     duration: i64,
-    source_category: Option<String>,
     source_path: Option<String>,
 }
 
@@ -38,7 +37,6 @@ struct ExternalTimeBucket {
     exe_name: String,
     bucket_start_time: i64,
     duration: i64,
-    source_category: Option<String>,
     source_path: Option<String>,
 }
 
@@ -57,7 +55,7 @@ pub(super) async fn load_external_import_backup_from_pool(
     let mut exact_by_batch = HashMap::<String, Vec<ExternalExactSession>>::new();
     for record in sqlx::query(
         "SELECT batch_id, fingerprint, app_name, exe_name, window_title,
-                start_time, end_time, duration, source_category, source_path
+                start_time, end_time, duration, source_path
          FROM import_exact_sessions
          ORDER BY batch_id ASC, id ASC",
     )
@@ -76,14 +74,13 @@ pub(super) async fn load_external_import_backup_from_pool(
                 start_time: record.get("start_time"),
                 end_time: record.get("end_time"),
                 duration: record.get("duration"),
-                source_category: record.get("source_category"),
                 source_path: record.get("source_path"),
             });
     }
     let mut buckets_by_batch = HashMap::<String, Vec<ExternalTimeBucket>>::new();
     for record in sqlx::query(
         "SELECT batch_id, fingerprint, app_name, exe_name, bucket_start_time,
-                duration, source_category, source_path
+                duration, source_path
          FROM import_time_buckets
          ORDER BY batch_id ASC, id ASC",
     )
@@ -100,7 +97,6 @@ pub(super) async fn load_external_import_backup_from_pool(
                 exe_name: record.get("exe_name"),
                 bucket_start_time: record.get("bucket_start_time"),
                 duration: record.get("duration"),
-                source_category: record.get("source_category"),
                 source_path: record.get("source_path"),
             });
     }
@@ -185,8 +181,8 @@ pub(super) async fn merge_external_import_backup_in_tx(
             sqlx::query(
                 "INSERT INTO import_exact_sessions (
                     batch_id, fingerprint, app_name, exe_name, window_title,
-                    start_time, end_time, duration, source_category, source_path
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    start_time, end_time, duration, source_path
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&target_batch_id)
             .bind(&record.fingerprint)
@@ -196,7 +192,6 @@ pub(super) async fn merge_external_import_backup_in_tx(
             .bind(record.start_time)
             .bind(record.end_time)
             .bind(record.duration)
-            .bind(&record.source_category)
             .bind(&record.source_path)
             .execute(&mut **tx)
             .await
@@ -206,8 +201,8 @@ pub(super) async fn merge_external_import_backup_in_tx(
             sqlx::query(
                 "INSERT INTO import_time_buckets (
                     batch_id, fingerprint, app_name, exe_name, bucket_start_time,
-                    duration, source_category, source_path
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    duration, source_path
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&target_batch_id)
             .bind(&record.fingerprint)
@@ -215,7 +210,6 @@ pub(super) async fn merge_external_import_backup_in_tx(
             .bind(&record.exe_name)
             .bind(record.bucket_start_time)
             .bind(record.duration)
-            .bind(&record.source_category)
             .bind(&record.source_path)
             .execute(&mut **tx)
             .await
@@ -294,8 +288,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO import_exact_sessions (
                 batch_id, fingerprint, app_name, exe_name, window_title,
-                start_time, end_time, duration, source_category
-             ) VALUES (?, ?, 'External', 'external.exe', 'Window', 1000, 2000, 1000, 'Work')",
+                start_time, end_time, duration
+             ) VALUES (?, ?, 'External', 'external.exe', 'Window', 1000, 2000, 1000)",
         )
         .bind(id)
         .bind(exact_fingerprint)
@@ -305,8 +299,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO import_time_buckets (
                 batch_id, fingerprint, app_name, exe_name,
-                bucket_start_time, duration, source_category
-             ) VALUES (?, ?, 'External', 'external.exe', 0, 1000, 'Work')",
+                bucket_start_time, duration
+             ) VALUES (?, ?, 'External', 'external.exe', 0, 1000)",
         )
         .bind(id)
         .bind(bucket_fingerprint)

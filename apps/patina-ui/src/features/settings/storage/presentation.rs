@@ -141,25 +141,10 @@ impl StorageCard {
         c: quietpro::Palette,
     ) -> Div {
         let available = p.valid_records.saturating_sub(p.duplicate_records);
-        let candidates = &p.category_candidates;
-        let categorized = candidates
-            .iter()
-            .filter(|v| v.categories.len() == 1)
-            .count();
-        let conflicts = candidates.iter().filter(|v| v.categories.len() > 1).count();
-        let mut body = div().flex().flex_col().gap(px(8.));
-        for (key, count) in [
-            ("settings.dataImport.availableLabel", available),
-            ("settings.dataImport.categorizedAppsLabel", categorized),
-            ("settings.dataImport.conflictedAppsLabel", conflicts),
-        ] {
-            body = body.child(label(format!("{} ･ {count}", self.tr(key))));
-        }
-        if conflicts > 0 {
-            body = body.child(
-                label(self.tr("settings.dataImport.categoryConflictNote")).text_color(c.secondary),
-            );
-        }
+        let mut body = div().flex().flex_col().gap(px(8.)).child(label(format!(
+            "{} ･ {available}",
+            self.tr("settings.dataImport.availableLabel")
+        )));
         for error in &p.errors {
             body = body.child(
                 label(self.formatted(
