@@ -1,21 +1,11 @@
 use super::*;
-use crate::data::schema::{
-    ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL, IMPORT_DATA_ISOLATION_SCHEMA_SQL,
-    IMPORT_DATA_SCHEMA_SQL,
-};
 use sqlx::{Executor, SqlitePool};
 
 pub(super) async fn setup_pool() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    for schema in [
-        CURRENT_BASELINE_SCHEMA_SQL,
-        IMPORT_DATA_SCHEMA_SQL,
-        IMPORT_DATA_ISOLATION_SCHEMA_SQL,
-        ACTIVITY_READ_MODELS_SCHEMA_SQL,
-        crate::data::repositories::anonymous_activity::SCHEMA_SQL,
-    ] {
-        pool.execute(schema).await.unwrap();
-    }
+    crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
+        .await
+        .unwrap();
     pool
 }
 
@@ -98,12 +88,9 @@ async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexe
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    for migration in crate::data::schema::tracker_migrations()
-        .into_iter()
-        .filter(|m| m.version < 15)
-    {
-        pool.execute(migration.sql).await.unwrap();
-    }
+    crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
+        .await
+        .unwrap();
     pool.execute(
         "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<19999)
         INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
@@ -115,12 +102,7 @@ async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexe
     )
     .await
     .unwrap();
-    pool.execute(crate::data::schema::SESSION_RANGE_INDEX_SCHEMA_SQL)
-        .await
-        .unwrap();
-    pool.execute(crate::data::repositories::anonymous_activity::SCHEMA_SQL)
-        .await
-        .unwrap();
+    pool.execute("ANALYZE sessions").await.unwrap();
     for (start, end, index) in [
         (-HOUR_MS, 0, "idx_sessions_date"),
         (0, HOUR_MS, "idx_sessions_date"),
@@ -131,18 +113,7 @@ async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexe
             let current = now_ms();
             let explain_sql = format!("EXPLAIN QUERY PLAN {FACT_CANDIDATES_SQL}");
             let mut query = sqlx::query(sqlx::AssertSqlSafe(explain_sql));
-            for value in [
-                current,
-                end,
-                start,
-                current,
-                start,
-                i64::from(closed_only),
-                end,
-                start,
-                end,
-                start,
-            ] {
+            for value in [current, end, start, i64::from(closed_only)] {
                 query = query.bind(value);
             }
             let plan: Vec<String> = query
@@ -183,9 +154,6 @@ async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexe
                     .collect::<Vec<_>>(),
                 original
             );
-            assert!(actual
-                .iter()
-                .all(|row| matches!(row.origin, ActivityOrigin::Native)));
         }
     }
     pool.close().await;
@@ -565,97 +533,6 @@ async fn active_at_the_start_or_just_inside_the_end_uses_exact_facts() {
 }
 
 #[tokio::test]
-async fn partial_bucket_reads_use_the_entire_hours_precedence_context() {
-    let pool = setup_pool().await;
-    sqlx::query(
-        "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-           source_fingerprint, exact_session_count, hour_bucket_count)
-         VALUES ('source-a', 1, 'fixture', 'csv', 'source-a', 0, 1),
-                ('source-b', 1, 'fixture', 'csv', 'source-b', 0, 1);
-         INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-           bucket_start_time, duration)
-         VALUES ('source-a', 'a', 'Bucket A', 'a.exe', 0, 3600000),
-                ('source-b', 'b', 'Bucket B', 'b.exe', 0, 3600000);",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    // Two independent half-hour native records overlap: both count, but occupy 30 minutes.
-    insert_native(&pool, HOUR_MS / 2, Some(HOUR_MS)).await;
-    insert_native(&pool, HOUR_MS / 2, Some(HOUR_MS)).await;
-    let before = load_range(&pool, 0, HOUR_MS / 2, &[]).await.unwrap();
-    assert_eq!(total(&before), 1_800_000);
-    assert_eq!(before.records.len(), 2);
-    assert!(before
-        .records
-        .iter()
-        .all(|row| row.end_time - row.start_time == 900_000));
-    let full_facts = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-    assert_eq!(full_facts.read_path, "facts");
-    drain(&pool).await;
-    let complete = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-    assert_eq!(complete.read_path, "projection");
-    for result in [&full_facts, &complete] {
-        let mut by_app = BTreeMap::<&str, i64>::new();
-        for record in &result.records {
-            *by_app.entry(&record.exe_name).or_default() += record.end_time - record.start_time;
-        }
-        assert_eq!(
-            by_app,
-            BTreeMap::from([
-                ("a.exe", 900_000),
-                ("b.exe", 900_000),
-                ("editor.exe", 3_600_000),
-            ])
-        );
-    }
-    assert_eq!(total(&complete), 5_400_000);
-    let partial = load_range(&pool, 0, HOUR_MS / 2, &[]).await.unwrap();
-    assert_eq!(total(&partial), 1_800_000);
-    assert_eq!(partial.read_path, "facts");
-}
-
-#[tokio::test]
-async fn exact_source_winner_and_lower_priority_tail_match_facts_and_projection() {
-    let pool = setup_pool().await;
-    sqlx::query(
-        "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-           source_fingerprint, exact_session_count, hour_bucket_count)
-         VALUES ('first', 1, 'first', 'csv', 'first', 1, 0),
-                ('second', 2, 'second', 'csv', 'second', 1, 0);
-         INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-           start_time, end_time, duration)
-         VALUES ('first', 'first-exact', 'First', 'first.exe', 0, 2700000, 2700000),
-                ('second', 'second-exact', 'Second', 'second.exe', 0, 3600000, 3600000);",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    insert_native(&pool, 900_000, Some(1_800_000)).await;
-    // Native owns the second quarter; the first import wins the first/third
-    // quarters, and the lower-priority import remains in the final quarter.
-    for expected_path in ["facts", "projection"] {
-        if expected_path == "projection" {
-            drain(&pool).await;
-        }
-        let result = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-        assert_eq!(result.read_path, expected_path);
-        let mut by_app = BTreeMap::<String, i64>::new();
-        for record in result.records {
-            *by_app.entry(record.exe_name).or_default() += record.end_time - record.start_time;
-        }
-        assert_eq!(
-            by_app,
-            BTreeMap::from([
-                ("editor.exe".into(), 900_000),
-                ("first.exe".into(), 1_800_000),
-                ("second.exe".into(), 900_000),
-            ])
-        );
-    }
-}
-
-#[tokio::test]
 async fn an_algorithm_upgrade_never_exposes_old_rows_and_rebuilds_idempotently() {
     let pool = setup_pool().await;
     insert_fragment_fixture(&pool, 60).await;
@@ -814,7 +691,9 @@ async fn missing_projection_falls_back_and_schema_repair_rebuilds_from_facts() {
     let fallback = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
     assert_eq!(fallback.fallback_reason, Some("projection_unavailable"));
     assert_eq!(total(&fallback), 1000);
-    pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
+    pool.execute(crate::data::schema::ACTIVITY_READ_MODELS_SCHEMA_SQL)
+        .await
+        .unwrap();
     drain(&pool).await;
     assert_eq!(
         load_range(&pool, 0, HOUR_MS, &[]).await.unwrap().read_path,

@@ -1,18 +1,11 @@
-use super::{Change, ui};
+use super::Change;
 use regex::Regex;
 use std::collections::BTreeMap;
-use url::Url;
 
-const GOVERNANCE: [&str; 5] = [
-    "AGENTS.md",
-    "CONTRIBUTING.md",
-    "docs/quality.md",
-    "docs/documentation.md",
-    ".github/pull_request_template.md",
-];
+const GOVERNANCE: [&str; 3] = ["AGENTS.md", "docs/quality.md", "docs/documentation.md"];
 fn is_documentation_path(path: &str) -> bool {
     GOVERNANCE.contains(&path)
-        || matches!(path, "README.md" | "README.zh-CN.md" | "CHANGELOG.md")
+        || matches!(path, "README.md" | "CHANGELOG.md")
         || (path.starts_with("docs/")
             && path.ends_with(".md")
             && path
@@ -50,26 +43,6 @@ fn field<'a>(section: &'a str, key: &str) -> Option<&'a str> {
         .find(|(l, v)| l.eq_ignore_ascii_case(key) && !v.trim().is_empty())
         .map(|(_, v)| v.trim())
 }
-fn screenshots(s: &str) -> bool {
-    Regex::new(r#"https://[^\s"'<>]+"#)
-        .unwrap()
-        .find_iter(s)
-        .any(|m| {
-            let Ok(u) = Url::parse(m.as_str().trim_end_matches([')', '>', '.', ',', ';'])) else {
-                return false;
-            };
-            match u.host_str() {
-                None | Some("raw.githubusercontent.com") => false,
-                Some("github.com") => u
-                    .path()
-                    .strip_prefix("/user-attachments/assets/")
-                    .is_some_and(|v| !v.is_empty()),
-                Some(_) => [".png", ".jpg", ".jpeg", ".webp"]
-                    .iter()
-                    .any(|ext| u.path().to_ascii_lowercase().ends_with(ext)),
-            }
-        })
-}
 fn test_command(s: &str, files: &[Change]) -> bool {
     let mut tokens = s.split_whitespace();
     if tokens.next() != Some("cargo") {
@@ -82,7 +55,6 @@ fn test_command(s: &str, files: &[Change]) -> bool {
             ["check", "tools"] => files.iter().all(|f| {
                 is_documentation_path(&f.path)
                     || f.path.starts_with("xtask/")
-                    || f.path.starts_with("locales/")
                     || f.path.starts_with("examples/")
             }),
             _ => false,
@@ -100,7 +72,6 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
         "scope boundary",
         "owner check",
         "risk review",
-        "ui review",
         "validation",
         "contributor checklist",
     ] {
@@ -126,7 +97,7 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
         ("scope boundary", &["In scope", "Out of scope"][..]),
         (
             "owner check",
-            &["UI owner", "Rust owner", "Why this placement fits"][..],
+            &["Rust owner", "Why this placement fits"][..],
         ),
         (
             "risk review",
@@ -140,11 +111,7 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
         ),
     ] {
         for key in labels {
-            let value = field(get(section), key).or_else(|| match *key {
-                "UI owner" => field(get(section), "GPUI owner"),
-                _ => None,
-            });
-            if value.is_none() {
+            if field(get(section), key).is_none() {
                 errors.push(format!(
                     "incomplete-pr-sections: fill in {key} under {section}"
                 ))
@@ -195,22 +162,6 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
             }
         } else if files.is_empty() || !commands.iter().any(|s| test_command(s, files)) {
             errors.push("incomplete-pr-sections: confirm the focused test command".into())
-        }
-    }
-    if files.iter().any(|f| ui(&f.path)) {
-        let section = get("ui review");
-        let checked: Vec<_> = checked(section).collect();
-        let repeat=field(section,"Repeatable test or existing owner test").is_some_and(|s|{
-            Regex::new(r"(?i)(?:\bcargo (?:test|xtask check)\b|(?:apps|crates)/\S+/tests/\S+\.rs|(?:existing owner|structural|browser) test\s*[:=-]\s*\S)").unwrap().is_match(s)
-        });
-        if !checked.contains(&"UI follows Quiet Pro")
-            || !checked.contains(&"Screenshots attached externally")
-            || field(section, "Affected states").is_none()
-            || field(section, "Keyboard and focus").is_none()
-            || !repeat
-            || !screenshots(get("screenshots"))
-        {
-            errors.push("missing-ui-evidence: provide external screenshots, Quiet Pro review, keyboard and focus states, and a repeatable owner test".into())
         }
     }
 }

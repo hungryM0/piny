@@ -20,8 +20,6 @@ pub struct Location {
     staged_backups: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_error: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub upgraded_from_tauri: bool,
 }
 pub fn location_file_path(profile: &Path) -> PathBuf {
     profile.join("database-location.json")
@@ -42,18 +40,10 @@ pub fn load_location(profile: &Path) -> Result<Location, String> {
             backups: None,
             staged_backups: None,
             move_error: None,
-            upgraded_from_tauri: false,
         }),
         Err(e) => Err(e.to_string()),
     }
 }
-pub fn adopted_tauri_database(profile: &Path) -> Result<Option<PathBuf>, String> {
-    let state = load_location(profile)?;
-    Ok(state
-        .upgraded_from_tauri
-        .then(|| state.active.join("patina.db")))
-}
-
 fn save_location(profile: &Path, state: &Location) -> Result<(), String> {
     // A roaming profile can have a different absolute path on the next computer.
     let mut stored = state.clone();
@@ -73,63 +63,6 @@ fn save_location(profile: &Path, state: &Location) -> Result<(), String> {
     Ok(())
 }
 
-/// Adopt the installed application's database while the caller holds the profile lock.
-pub async fn adopt_existing_database(profile: &Path, source: &Path) -> Result<(), String> {
-    if !source.is_absolute() {
-        return Err("The existing data directory must be absolute".into());
-    }
-    let source = source.canonicalize().map_err(|e| e.to_string())?;
-    let database = source.join("patina.db");
-    let mut location = load_location(profile)?;
-    let current = location.active.join("patina.db");
-    let configured = location_file_path(profile)
-        .try_exists()
-        .map_err(|e| e.to_string())?;
-    if location.pending.is_some()
-        || ((configured || current.try_exists().map_err(|e| e.to_string())?)
-            && !same_file::is_same_file(&database, &current).map_err(|e| e.to_string())?)
-    {
-        return Err(
-            "The desktop profile already uses a different database or has a pending move".into(),
-        );
-    }
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&database)
-        .create_if_missing(false);
-    let mut db = sqlx::SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|e| e.to_string())?;
-    let integrity: String = sqlx::query_scalar("PRAGMA quick_check(1)")
-        .fetch_one(&mut db)
-        .await
-        .map_err(|e| e.to_string())?;
-    let migrations: Vec<(i64, String, Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT version, description, checksum, success FROM _sqlx_migrations ORDER BY version",
-    )
-    .fetch_all(&mut db)
-    .await
-    .map_err(|e| e.to_string())?;
-    if integrity != "ok" || !crate::sqlite_pool::bootstrap::is_known_migration_prefix(&migrations) {
-        return Err("The existing Patina database failed upgrade validation".into());
-    }
-    // Tauri v1.10.0 treated an absent preference as enabled, even if its Run item was lost.
-    sqlx::query(
-        "INSERT INTO settings(key,value) VALUES('launch_at_login','1') ON CONFLICT(key) DO NOTHING",
-    )
-    .execute(&mut db)
-    .await
-    .map_err(|e| e.to_string())?;
-    db.close().await.map_err(|e| e.to_string())?;
-    if !configured {
-        location.backups = Some(source.join("backups"));
-        location.active = source;
-    }
-    if !location.upgraded_from_tauri {
-        location.upgraded_from_tauri = true;
-        save_location(profile, &location)?;
-    }
-    Ok(())
-}
 fn check_destination(root: &Path) -> Result<(), String> {
     if !root.is_absolute() || !root.is_dir() {
         return Err("Select an existing absolute directory".into());

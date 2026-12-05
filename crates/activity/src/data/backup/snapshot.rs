@@ -1,5 +1,4 @@
 use crate::data::schema;
-use crate::data::sqlite_pool::bootstrap::is_known_migration_prefix;
 use crate::domain::backup::{BackupPreview, CURRENT_BACKUP_VERSION};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,31 +17,16 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 #[cfg(test)]
 mod merge_tests;
 mod restore;
-#[cfg(test)]
-mod widget_retirement_tests;
 
 pub(crate) use restore::{merge_snapshot_backup, prepare_snapshot_backup};
 
-pub(super) const SNAPSHOT_FORMAT: &str = "PatinaSQLiteSnapshot-1";
+pub(super) const SNAPSHOT_FORMAT: &str = "PatinaSQLiteSnapshot-2";
 const MANIFEST_ENTRY: &str = "manifest.json";
 const CHECKSUMS_ENTRY: &str = "checksums.json";
 const DATABASE_ENTRY: &str = "database/patina.db";
 const MAX_METADATA_BYTES: u64 = 256 * 1024;
 pub(crate) const MAX_DATABASE_BYTES: u64 = 512 * 1024 * 1024;
 static UNIQUE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) async fn validate_scheduled_snapshot(path: &Path) -> Result<(String, u64), String> {
-    let extracted = extract_snapshot_archive(path, false).await?;
-    if !extracted.preview.restore_supported {
-        return Err("scheduled snapshot is not restorable by this app version".to_string());
-    }
-    drop(extracted);
-    let size = std::fs::metadata(path)
-        .map_err(|error| format!("failed to read scheduled backup metadata: {error}"))?
-        .len();
-    let hash = sha256_file(path)?;
-    Ok((hash, size))
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,8 +46,7 @@ struct SnapshotDatabaseManifest {
     path: String,
     size_bytes: u64,
     sha256: String,
-    migration_head: i64,
-    migration_fingerprint: String,
+    schema_version: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,25 +61,8 @@ struct SnapshotCounts {
     anonymous_activity: usize,
     sessions: usize,
     title_samples: usize,
-    import_batches: usize,
-    import_exact_sessions: usize,
-    import_time_buckets: usize,
     settings: usize,
     icon_cache: usize,
-    web_favicon_cache: usize,
-    web_activity_segments: usize,
-    tool_reminders: usize,
-    tool_pomodoro_runs: usize,
-    tool_daily_stats: usize,
-    #[serde(alias = "toolSoftwareReminderRules")]
-    tool_activity_reminder_rules: usize,
-    tool_activity_reminder_extensions: usize,
-    #[serde(default)]
-    tool_activity_reminder_states: usize,
-    scheduled_backup_config: usize,
-    scheduled_backup_runs: usize,
-    scheduled_export_config: usize,
-    scheduled_export_runs: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -212,77 +178,13 @@ pub(super) async fn validate_sqlite(pool: &Pool<Sqlite>, full: bool) -> Result<(
     Ok(())
 }
 
-struct MigrationHistory {
-    head: i64,
-    fingerprint: String,
-    supported: bool,
-}
-
-async fn migration_metadata(pool: &Pool<Sqlite>) -> Result<MigrationHistory, String> {
-    let rows = sqlx::query_as::<_, (i64, String, Vec<u8>, bool)>(
-        "SELECT version, description, checksum, success
-         FROM _sqlx_migrations
-         ORDER BY version ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("failed to inspect backup sqlite migrations: {error}"))?;
-    if rows.is_empty() {
-        return Err("backup sqlite migration history is missing".to_string());
-    }
-    let mut hasher = Sha256::new();
-    let mut head = 0_i64;
-    let supported = is_known_migration_prefix(&rows);
-    for (version, description, checksum, success) in rows {
-        if !success || version <= head {
-            return Err("backup sqlite migration history is invalid".to_string());
-        }
-        head = version;
-        hasher.update(version.to_le_bytes());
-        hasher.update((description.len() as u64).to_le_bytes());
-        hasher.update(description.as_bytes());
-        hasher.update((checksum.len() as u64).to_le_bytes());
-        hasher.update(&checksum);
-    }
-    Ok(MigrationHistory {
-        head,
-        fingerprint: format!("{:x}", hasher.finalize()),
-        supported,
-    })
-}
-
-fn current_migration_head() -> i64 {
-    schema::tracker_migrations()
-        .iter()
-        .map(|migration| migration.version)
-        .max()
-        .unwrap_or_default()
-}
-
 async fn count_table(pool: &Pool<Sqlite>, table: &str) -> Result<usize, String> {
     let query = match table {
         "anonymous_activity" => "SELECT COUNT(*) FROM anonymous_activity",
         "sessions" => "SELECT COUNT(*) FROM sessions",
         "session_title_samples" => "SELECT COUNT(*) FROM session_title_samples",
-        "import_batches" => "SELECT COUNT(*) FROM import_batches",
-        "import_exact_sessions" => "SELECT COUNT(*) FROM import_exact_sessions",
-        "import_time_buckets" => "SELECT COUNT(*) FROM import_time_buckets",
         "settings" => "SELECT COUNT(*) FROM settings",
         "icon_cache" => "SELECT COUNT(*) FROM icon_cache",
-        "web_activity_segments" => "SELECT COUNT(*) FROM web_activity_segments",
-        "web_favicon_cache" => "SELECT COUNT(*) FROM web_favicon_cache",
-        "tool_reminders" => "SELECT COUNT(*) FROM tool_reminders",
-        "tool_pomodoro_runs" => "SELECT COUNT(*) FROM tool_pomodoro_runs",
-        "tool_daily_stats" => "SELECT COUNT(*) FROM tool_daily_stats",
-        "tool_activity_reminder_rules" => "SELECT COUNT(*) FROM tool_activity_reminder_rules",
-        "tool_activity_reminder_states" => "SELECT COUNT(*) FROM tool_activity_reminder_states",
-        "tool_activity_reminder_extensions" => {
-            "SELECT COUNT(*) FROM tool_activity_reminder_extensions"
-        }
-        "scheduled_backup_config" => "SELECT COUNT(*) FROM scheduled_backup_config",
-        "scheduled_backup_runs" => "SELECT COUNT(*) FROM scheduled_backup_runs",
-        "scheduled_export_config" => "SELECT COUNT(*) FROM scheduled_export_config",
-        "scheduled_export_runs" => "SELECT COUNT(*) FROM scheduled_export_runs",
         _ => return Err(format!("unsupported backup count table `{table}`")),
     };
     let value: i64 = sqlx::query_scalar(query)
@@ -294,61 +196,12 @@ async fn count_table(pool: &Pool<Sqlite>, table: &str) -> Result<usize, String> 
 
 async fn read_counts(pool: &Pool<Sqlite>) -> Result<SnapshotCounts, String> {
     Ok(SnapshotCounts {
-        anonymous_activity: if crate::data::repositories::anonymous_activity::is_available(pool)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            count_table(pool, "anonymous_activity").await?
-        } else {
-            0
-        },
+        anonymous_activity: count_table(pool, "anonymous_activity").await?,
         sessions: count_table(pool, "sessions").await?,
         title_samples: count_table(pool, "session_title_samples").await?,
-        import_batches: count_table(pool, "import_batches").await?,
-        import_exact_sessions: count_table(pool, "import_exact_sessions").await?,
-        import_time_buckets: count_table(pool, "import_time_buckets").await?,
         settings: count_table(pool, "settings").await?,
         icon_cache: count_table(pool, "icon_cache").await?,
-        web_activity_segments: count_table(pool, "web_activity_segments").await?,
-        web_favicon_cache: count_table(pool, "web_favicon_cache").await?,
-        tool_reminders: count_table(pool, "tool_reminders").await?,
-        tool_pomodoro_runs: count_table(pool, "tool_pomodoro_runs").await?,
-        tool_daily_stats: count_table(pool, "tool_daily_stats").await?,
-        tool_activity_reminder_rules: count_table(pool, "tool_activity_reminder_rules").await?,
-        tool_activity_reminder_states:
-            if crate::data::schema_contracts::has_activity_reminder_enabled_schema(pool).await? {
-                count_table(pool, "tool_activity_reminder_states").await?
-            } else {
-                0
-            },
-        tool_activity_reminder_extensions:
-            if crate::data::schema_contracts::has_activity_reminder_extensions_schema(pool).await? {
-                count_table(pool, "tool_activity_reminder_extensions").await?
-            } else {
-                0
-            },
-        scheduled_backup_config: count_table(pool, "scheduled_backup_config").await?,
-        scheduled_backup_runs: count_table(pool, "scheduled_backup_runs").await?,
-        scheduled_export_config: count_table(pool, "scheduled_export_config").await?,
-        scheduled_export_runs: count_table(pool, "scheduled_export_runs").await?,
     })
-}
-
-pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), String> {
-    let history = migration_metadata(pool).await?;
-    if history.head != current_migration_head()
-        || !history.supported
-        || !crate::data::schema_contracts::has_web_activity_session_schema(pool).await?
-        || !crate::data::schema_contracts::has_activity_reminder_enabled_schema(pool).await?
-        || !crate::data::schema_contracts::has_reminder_identity_schema(pool).await?
-        || !crate::data::schema_contracts::has_focus_history(pool).await?
-        || !crate::data::schema_contracts::has_reminder_recurrence_schema(pool).await?
-        || !crate::data::schema_contracts::has_activity_reminder_extensions_schema(pool).await?
-    {
-        return Err("restored sqlite snapshot did not reach the current schema".to_string());
-    }
-    read_counts(pool).await?;
-    Ok(())
 }
 
 fn preview_from_manifest(manifest: &SnapshotManifest, supported: bool) -> BackupPreview {
@@ -357,81 +210,44 @@ fn preview_from_manifest(manifest: &SnapshotManifest, supported: bool) -> Backup
         format_kind: "sqlite_snapshot".to_string(),
         version: CURRENT_BACKUP_VERSION,
         exported_at_ms: manifest.created_at_ms,
-        schema_version: u32::try_from(manifest.database.migration_head).unwrap_or_default(),
+        schema_version: u32::try_from(manifest.database.schema_version).unwrap_or_default(),
         app_version: manifest.app_version.clone(),
         restore_supported: supported,
-        restore_message_key: if supported {
-            "backup.restore.supported"
-        } else {
-            "backup.restore.schemaTooNew"
-        }
-        .to_string(),
-        restore_message_args: Vec::new(),
         restore_message: if supported {
-            "This backup can be restored by the current version."
+            "当前版本可以恢复此备份。"
         } else {
-            "This backup was created with a newer database schema. Upgrade the app before restoring."
+            "当前版本无法恢复此数据库格式。"
         }
         .to_string(),
         session_count: manifest.counts.sessions,
+        anonymous_count: manifest.counts.anonymous_activity,
         title_sample_count: manifest.counts.title_samples,
-        import_batch_count: manifest.counts.import_batches,
-        import_exact_session_count: manifest.counts.import_exact_sessions,
-        import_time_bucket_count: manifest.counts.import_time_buckets,
         setting_count: manifest.counts.settings,
-        icon_cache_count: manifest.counts.icon_cache + manifest.counts.web_favicon_cache,
-        web_activity_segment_count: manifest.counts.web_activity_segments,
+        icon_cache_count: manifest.counts.icon_cache,
     }
 }
 
-async fn inspect_database_identity(path: &Path, full: bool) -> Result<MigrationHistory, String> {
+async fn inspect_database(
+    path: &Path,
+    full: bool,
+) -> Result<(i64, Option<SnapshotCounts>), String> {
     let pool = open_snapshot_pool(path, true).await?;
     let result = async {
         validate_sqlite(&pool, full).await?;
-        migration_metadata(&pool).await
+        let version = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&pool)
+            .await
+            .map_err(|error| format!("无法读取备份数据库版本：{error}"))?;
+        let counts = if version == schema::SCHEMA_VERSION {
+            Some(read_counts(&pool).await?)
+        } else {
+            None
+        };
+        Ok((version, counts))
     }
     .await;
     pool.close().await;
     result
-}
-
-async fn inspect_current_database(
-    path: &Path,
-    full: bool,
-) -> Result<(i64, String, SnapshotCounts), String> {
-    let pool = open_snapshot_pool(path, true).await?;
-    let result = async {
-        validate_sqlite(&pool, full).await?;
-        let history = migration_metadata(&pool).await?;
-        let counts = read_counts(&pool).await?;
-        Ok((history.head, history.fingerprint, counts))
-    }
-    .await;
-    pool.close().await;
-    result
-}
-
-async fn verify_extracted_database(
-    path: &Path,
-    manifest: &SnapshotManifest,
-    full: bool,
-) -> Result<bool, String> {
-    let history = inspect_database_identity(path, full).await?;
-    if history.head != manifest.database.migration_head
-        || history.fingerprint != manifest.database.migration_fingerprint
-    {
-        return Err("snapshot database metadata does not match its manifest".to_string());
-    }
-
-    if history.head == current_migration_head() {
-        let pool = open_snapshot_pool(path, true).await?;
-        let counts_result = read_counts(&pool).await;
-        pool.close().await;
-        if counts_result? != manifest.counts {
-            return Err("snapshot database metadata does not match its manifest".to_string());
-        }
-    }
-    Ok(history.supported)
 }
 
 #[cfg(target_os = "windows")]
@@ -462,71 +278,6 @@ fn publish_archive_atomically(replacement: &Path, target: &Path) -> Result<(), S
     .map_err(|error| format!("failed to atomically replace existing backup file: {error}"))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum CreateNewPublishError {
-    AlreadyExists,
-    Other(String),
-}
-
-#[cfg(target_os = "windows")]
-fn publish_archive_create_new(
-    replacement: &Path,
-    target: &Path,
-) -> Result<(), CreateNewPublishError> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-
-    let target_wide = target
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    let replacement_wide = replacement
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    match unsafe {
-        MoveFileExW(
-            PCWSTR(replacement_wide.as_ptr()),
-            PCWSTR(target_wide.as_ptr()),
-            MOVEFILE_WRITE_THROUGH,
-        )
-    } {
-        Ok(()) => Ok(()),
-        Err(error) if (error.code().0 as u32 & 0xffff) == 183 => {
-            Err(CreateNewPublishError::AlreadyExists)
-        }
-        Err(error) => Err(CreateNewPublishError::Other(format!(
-            "failed to atomically publish new scheduled backup file: {error}"
-        ))),
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn publish_archive_create_new(
-    replacement: &Path,
-    target: &Path,
-) -> Result<(), CreateNewPublishError> {
-    match fs::hard_link(replacement, target) {
-        Ok(()) => {
-            fs::remove_file(replacement).map_err(|error| {
-                CreateNewPublishError::Other(format!(
-                    "failed to finish publishing scheduled backup: {error}"
-                ))
-            })?;
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(CreateNewPublishError::AlreadyExists)
-        }
-        Err(error) => Err(CreateNewPublishError::Other(format!(
-            "failed to atomically publish new scheduled backup file: {error}"
-        ))),
-    }
-}
-
 #[cfg(not(target_os = "windows"))]
 fn publish_archive_atomically(replacement: &Path, target: &Path) -> Result<(), String> {
     fs::rename(replacement, target)
@@ -550,34 +301,9 @@ pub(crate) async fn write_snapshot_archive(
     target: &Path,
     app_version: &str,
 ) -> Result<BackupPreview, String> {
-    write_snapshot_archive_internal(pool, &[target.to_path_buf()], app_version, true)
-        .await
-        .map(|(_, preview)| preview)
-}
-
-pub(crate) async fn write_snapshot_archive_create_new(
-    pool: &Pool<Sqlite>,
-    targets: &[PathBuf],
-    app_version: &str,
-) -> Result<(PathBuf, BackupPreview), String> {
-    if targets.is_empty() {
-        return Err("scheduled backup requires at least one target candidate".to_string());
-    }
-    write_snapshot_archive_internal(pool, targets, app_version, false).await
-}
-
-async fn write_snapshot_archive_internal(
-    pool: &Pool<Sqlite>,
-    targets: &[PathBuf],
-    app_version: &str,
-    replace_existing: bool,
-) -> Result<(PathBuf, BackupPreview), String> {
     let _timing = crate::data::sqlite_pool::diagnostics::start(
         crate::data::sqlite_pool::diagnostics::Phase::Backup,
     );
-    let target = targets
-        .first()
-        .ok_or_else(|| "backup requires a target path".to_string())?;
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -594,8 +320,8 @@ async fn write_snapshot_archive_internal(
             .await
             .map_err(|error| format!("failed to create consistent sqlite snapshot: {error}"))?;
 
-        let (migration_head, migration_fingerprint, counts) =
-            inspect_current_database(&db_path, true).await?;
+        let (schema_version, counts) = inspect_database(&db_path, true).await?;
+        let counts = counts.ok_or("无法备份此数据库版本")?;
         let size_bytes = fs::metadata(&db_path)
             .map_err(|error| format!("failed to read sqlite snapshot metadata: {error}"))?
             .len();
@@ -609,8 +335,7 @@ async fn write_snapshot_archive_internal(
                 path: DATABASE_ENTRY.to_string(),
                 size_bytes,
                 sha256: database_sha256.clone(),
-                migration_head,
-                migration_fingerprint,
+                schema_version,
             },
             restore: SnapshotRestoreManifest {
                 strategies: vec!["replace".to_string(), "merge".to_string()],
@@ -657,19 +382,8 @@ async fn write_snapshot_archive_internal(
         }
         let preview = inspected.preview.clone();
         drop(inspected);
-        if replace_existing {
-            publish_archive_atomically(&archive_path, target)?;
-            return Ok((target.clone(), preview));
-        }
-
-        for candidate in targets {
-            match publish_archive_create_new(&archive_path, candidate) {
-                Ok(()) => return Ok((candidate.clone(), preview)),
-                Err(CreateNewPublishError::AlreadyExists) => continue,
-                Err(CreateNewPublishError::Other(error)) => return Err(error),
-            }
-        }
-        Err("all scheduled backup file names are already in use".to_string())
+        publish_archive_atomically(&archive_path, target)?;
+        Ok(preview)
     }
     .await;
     let _ = fs::remove_dir_all(&work_dir);
@@ -819,7 +533,15 @@ pub(super) async fn extract_snapshot_archive(
         if digest != manifest.database.sha256 || &digest != checksum_digest {
             return Err("snapshot database checksum mismatch".to_string());
         }
-        let supported = verify_extracted_database(&db_path, &manifest, full_check).await?;
+        let (version, counts) = inspect_database(&db_path, full_check).await?;
+        if version != manifest.database.schema_version
+            || counts
+                .as_ref()
+                .is_some_and(|counts| counts != &manifest.counts)
+        {
+            return Err("备份数据库与清单不符".into());
+        }
+        let supported = counts.is_some();
         let preview = preview_from_manifest(&manifest, supported);
         Ok(ExtractedSnapshot {
             work_dir: work_dir.clone(),
@@ -838,7 +560,6 @@ pub(super) async fn extract_snapshot_archive(
 mod tests {
     use super::*;
     use futures_util::FutureExt;
-    use sqlx::Executor;
     use std::panic::AssertUnwindSafe;
 
     pub(super) struct SnapshotTestDirectory(pub(super) PathBuf);
@@ -878,40 +599,8 @@ mod tests {
 
     #[test]
     fn snapshot_format_is_explicit_and_not_the_legacy_format() {
-        assert_eq!(SNAPSHOT_FORMAT, "PatinaSQLiteSnapshot-1");
+        assert_eq!(SNAPSHOT_FORMAT, "PatinaSQLiteSnapshot-2");
         assert_ne!(SNAPSHOT_FORMAT, "PatinaBackup");
-    }
-
-    #[tokio::test]
-    async fn snapshot_replace_preparation_rejects_failed_schedule_reset() {
-        use futures_util::FutureExt;
-        for table in ["scheduled_export_config", "scheduled_backup_config"] {
-            let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-            let outcome = std::panic::AssertUnwindSafe(async {
-                for migration in crate::data::schema::tracker_migrations() {
-                    pool.execute(migration.sql).await.unwrap();
-                }
-                pool.execute("INSERT INTO scheduled_backup_config VALUES(1,1,'daily',NULL,0,'local','C:\\backup',NULL,1,'candidate-backup',0,0);
-                    INSERT INTO scheduled_export_config VALUES(1,1,'daily',NULL,0,'C:\\export','csv','[]','candidate-export',0,0);").await.unwrap();
-                pool.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER reject_reset BEFORE UPDATE ON {table} BEGIN SELECT RAISE(ABORT, 'restore reset denied'); END")))).await.unwrap();
-                restore::prepare_snapshot_restore(&pool, 10000, crate::data::backup::RestoreStrategy::Merge).await.unwrap();
-                let result = restore::prepare_snapshot_restore(&pool, 10000, crate::data::backup::RestoreStrategy::Replace).await;
-                assert!(result.is_err(), "{table}: candidate accepted without disabling restored schedules");
-                assert!(result.unwrap_err().contains("restore reset denied"));
-                let enabled: (i64,i64) = sqlx::query_as("SELECT (SELECT enabled FROM scheduled_backup_config),(SELECT enabled FROM scheduled_export_config)")
-                    .fetch_one(&pool).await.unwrap();
-                assert_eq!(enabled, (1,1), "both resets must roll back together");
-                pool.execute("DROP TRIGGER reject_reset").await.unwrap();
-                restore::prepare_snapshot_restore(&pool, 10000, crate::data::backup::RestoreStrategy::Replace).await.unwrap();
-                let enabled: (i64,i64) = sqlx::query_as("SELECT (SELECT enabled FROM scheduled_backup_config),(SELECT enabled FROM scheduled_export_config)")
-                    .fetch_one(&pool).await.unwrap();
-                assert_eq!(enabled, (0,0));
-            }).catch_unwind().await;
-            pool.close().await;
-            if let Err(panic) = outcome {
-                std::panic::resume_unwind(panic);
-            }
-        }
     }
 
     #[test]
@@ -920,64 +609,6 @@ mod tests {
             sha256_bytes(b"patina"),
             "d94f56e94b0baa931ff993ad4fb39e4726e3ff182e889e8c9003cdd6e6b0b484"
         );
-    }
-
-    #[tokio::test]
-    async fn windows_1_10_migration_checksum_survives_handoff_and_restore() {
-        let root = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../test-support/fixtures/patina-1.10.0.zip");
-        let source = root.path().join("source.zip");
-        fs::copy(fixture, &source).unwrap();
-        let extracted = extract_snapshot_archive(&source, true).await.unwrap();
-        let pool = open_snapshot_pool(&extracted.db_path, false).await.unwrap();
-        let migration = schema::tracker_migrations()
-            .into_iter()
-            .find(|row| row.version == schema::FOCUS_HISTORY_VERSION)
-            .unwrap();
-        let crlf = sha2::Sha384::digest(migration.sql.replace('\n', "\r\n").as_bytes());
-        sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=?")
-            .bind(crlf.as_slice())
-            .bind(migration.version)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        let directory = extracted.db_path.parent().unwrap();
-        crate::adopt_existing_database(directory, directory)
-            .await
-            .unwrap();
-        let archive = root.path().join("windows.zip");
-        assert!(
-            write_snapshot_archive(&pool, &archive, "1.10.0")
-                .await
-                .unwrap()
-                .restore_supported
-        );
-        let restored =
-            prepare_snapshot_backup(&archive, crate::data::backup::RestoreStrategy::Replace)
-                .await
-                .unwrap();
-        let restored_pool = open_snapshot_pool(&restored.db_path, true).await.unwrap();
-        let duration: i64 = sqlx::query_scalar(
-            "SELECT duration FROM sessions WHERE exe_name='fixture-released.exe'",
-        )
-        .fetch_one(&restored_pool)
-        .await
-        .unwrap();
-        assert_eq!(duration, 60_000);
-        restored_pool.close().await;
-
-        sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=1")
-            .bind(crlf.as_slice())
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(!migration_metadata(&pool).await.unwrap().supported);
-        assert!(crate::adopt_existing_database(directory, directory)
-            .await
-            .is_err());
-        pool.close().await;
     }
 
     #[tokio::test]
@@ -1000,32 +631,6 @@ mod tests {
                 .execute(&pool)
                 .await
                 .expect("insert source row");
-            sqlx::query(
-                "INSERT INTO import_batches (
-                id, imported_at, source_name, source_kind, source_fingerprint,
-                exact_session_count, hour_bucket_count
-             ) VALUES ('backup-batch', 1, 'external.csv', 'patina-csv', 'source', 1, 1)",
-            )
-            .execute(&pool)
-            .await
-            .expect("insert import batch");
-            sqlx::query(
-                "INSERT INTO import_exact_sessions (
-                batch_id, fingerprint, app_name, exe_name, window_title,
-                start_time, end_time, duration
-             ) VALUES ('backup-batch', 'exact', 'External', 'external.exe', '', 10, 20, 10)",
-            )
-            .execute(&pool)
-            .await
-            .expect("insert external exact session");
-            sqlx::query(
-                "INSERT INTO import_time_buckets (
-                batch_id, fingerprint, app_name, exe_name, bucket_start_time, duration
-             ) VALUES ('backup-batch', 'bucket', 'External', 'external.exe', 0, 10)",
-            )
-            .execute(&pool)
-            .await
-            .expect("insert external hour bucket");
             crate::data::repositories::anonymous_activity::observe(&pool, 30)
                 .await
                 .unwrap();
@@ -1043,9 +648,6 @@ mod tests {
                 .expect("write snapshot archive");
             assert_eq!(preview.format_kind, "sqlite_snapshot");
             assert_eq!(preview.setting_count, 1);
-            assert_eq!(preview.import_batch_count, 1);
-            assert_eq!(preview.import_exact_session_count, 1);
-            assert_eq!(preview.import_time_bucket_count, 1);
 
             extracted = Some(
                 extract_snapshot_archive(&archive_path, true)
@@ -1061,17 +663,7 @@ mod tests {
                     .fetch_one(&restored_pool)
                     .await
                     .expect("read extracted row");
-            let external_counts: (i64, i64, i64) = sqlx::query_as(
-                "SELECT
-                (SELECT COUNT(*) FROM import_batches),
-                (SELECT COUNT(*) FROM import_exact_sessions),
-                (SELECT COUNT(*) FROM import_time_buckets)",
-            )
-            .fetch_one(&restored_pool)
-            .await
-            .expect("read extracted external rows");
             assert_eq!(value, "preserved");
-            assert_eq!(external_counts, (1, 1, 1));
             assert_eq!(
                 crate::data::repositories::anonymous_activity::read_range(&restored_pool, 0, 100)
                     .await
@@ -1093,118 +685,6 @@ mod tests {
         cleanup.expect("remove test directory");
     }
 
-    #[tokio::test]
-    async fn older_migration_prefix_is_verified_before_current_table_counts() {
-        use sqlx::migrate::{Migrate, Migration, MigrationType};
-
-        let work_dir = SnapshotTestDirectory::new("patina-old-snapshot-test");
-        let db_path = work_dir.0.join("old.db");
-        let mut pools = Vec::new();
-        let outcome = AssertUnwindSafe(async {
-            let pool = crate::data::sqlite_pool::open_single_connection_sqlite_pool(&db_path, true)
-                .await
-                .expect("open source database");
-            pools.push(pool.clone());
-            let old_head = schema::WEB_ACTIVITY_SESSION_MIGRATION_VERSION - 1;
-            let mut connection = pool.acquire().await.expect("acquire source connection");
-            connection
-                .ensure_migrations_table("_sqlx_migrations")
-                .await
-                .expect("create migration history");
-            for migration in schema::tracker_migrations()
-                .into_iter()
-                .filter(|migration| migration.version <= old_head)
-            {
-                connection
-                    .apply(
-                        "_sqlx_migrations",
-                        &Migration::new(
-                            migration.version,
-                            migration.description.into(),
-                            MigrationType::ReversibleUp,
-                            sqlx::SqlStr::from_static(migration.sql),
-                            false,
-                        ),
-                    )
-                    .await
-                    .expect("apply supported old migration");
-            }
-            drop(connection);
-            let history = migration_metadata(&pool).await.expect("read old prefix");
-            assert_eq!(history.head, old_head);
-            assert!(history.supported);
-            assert!(
-                !crate::data::schema_contracts::has_web_activity_session_schema(&pool)
-                    .await
-                    .expect("old schema omits the current native web relation")
-            );
-            assert!(
-                !crate::data::schema_contracts::has_session_range_index(&pool)
-                    .await
-                    .expect("old schema omits the later range index")
-            );
-            pool.execute(
-                "INSERT INTO tool_timers(mode, accumulated_ms, status, created_at, updated_at)
-                VALUES('stopwatch', 0, 'running', 1000, 1000);
-                INSERT INTO tool_timer_laps(timer_id, lap_index, started_at, ended_at, duration_ms)
-                VALUES(1, 1, 1000, 2000, 1000);",
-            )
-            .await
-            .unwrap();
-            pool.close().await;
-
-            let manifest = SnapshotManifest {
-                format: SNAPSHOT_FORMAT.to_string(),
-                product: "Patina".to_string(),
-                created_at_ms: now_ms(),
-                app_version: "old".to_string(),
-                database: SnapshotDatabaseManifest {
-                    path: DATABASE_ENTRY.to_string(),
-                    size_bytes: 1,
-                    sha256: "0".repeat(64),
-                    migration_head: old_head,
-                    migration_fingerprint: history.fingerprint,
-                },
-                restore: SnapshotRestoreManifest {
-                    strategies: vec!["replace".to_string(), "merge".to_string()],
-                },
-                counts: SnapshotCounts::default(),
-            };
-
-            assert!(verify_extracted_database(&db_path, &manifest, false)
-                .await
-                .expect("old schema prefix should reach migration"));
-
-            let migration_pool =
-                crate::data::sqlite_pool::open_single_connection_sqlite_pool(&db_path, false)
-                    .await
-                    .expect("open old schema for migration");
-            pools.push(migration_pool.clone());
-            crate::data::sqlite_pool::prepare_pool_schema(&migration_pool, &db_path)
-                .await
-                .expect("migrate old schema");
-            validate_current_schema(&migration_pool)
-                .await
-                .expect("migrated schema should expose all current tables");
-            assert!(
-                crate::data::schema_contracts::has_retired_timer(&migration_pool)
-                    .await
-                    .unwrap()
-            );
-        })
-        .catch_unwind()
-        .await;
-        for pool in pools {
-            pool.close().await;
-        }
-        let cleanup = fs::remove_dir_all(&work_dir.0);
-        drop(work_dir);
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-        cleanup.expect("remove test directory");
-    }
-
     #[test]
     fn publishing_over_an_existing_backup_keeps_the_target_path_valid() {
         let work_dir = SnapshotTestDirectory::new("patina-publish-test");
@@ -1217,26 +697,6 @@ mod tests {
 
         assert_eq!(fs::read(&target).expect("read published backup"), b"new");
         assert!(!replacement.exists());
-        fs::remove_dir_all(&work_dir.0).expect("remove test directory");
-    }
-
-    #[test]
-    fn create_new_publish_never_overwrites_an_unknown_target() {
-        let work_dir = SnapshotTestDirectory::new("patina-create-new-test");
-        let target = work_dir.0.join("backup.zip");
-        let replacement = work_dir.0.join("replacement.zip");
-        fs::write(&target, b"unknown").expect("write unknown target");
-        fs::write(&replacement, b"scheduled").expect("write replacement");
-
-        assert_eq!(
-            publish_archive_create_new(&replacement, &target),
-            Err(CreateNewPublishError::AlreadyExists)
-        );
-        assert_eq!(fs::read(&target).expect("read target"), b"unknown");
-        assert_eq!(
-            fs::read(&replacement).expect("read retained replacement"),
-            b"scheduled"
-        );
         fs::remove_dir_all(&work_dir.0).expect("remove test directory");
     }
 
@@ -1277,7 +737,7 @@ mod tests {
         write_zip_entry(
             &mut zip,
             MANIFEST_ENTRY,
-            br#"{"format":"PatinaSQLiteSnapshot-1"}"#,
+            br#"{"format":"PatinaSQLiteSnapshot-2"}"#,
         )
         .unwrap();
         write_zip_entry(&mut zip, CHECKSUMS_ENTRY, b"{}").unwrap();
@@ -1364,8 +824,7 @@ mod tests {
                     path: DATABASE_ENTRY.into(),
                     size_bytes: declared_size,
                     sha256: database_hash.clone(),
-                    migration_head: 0,
-                    migration_fingerprint: "not reached".into(),
+                    schema_version: schema::SCHEMA_VERSION,
                 },
                 restore: SnapshotRestoreManifest {
                     strategies: vec!["replace".into(), "merge".into()],

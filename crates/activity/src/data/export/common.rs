@@ -1,5 +1,4 @@
-use crate::data::repositories::app_settings::load_language_setting;
-use crate::Locale;
+use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_NAME;
 use chrono::{DateTime, Datelike, Timelike};
 use sqlx::{Pool, Sqlite};
 use std::collections::HashSet;
@@ -96,15 +95,11 @@ pub async fn load_anonymous_activity(
     Ok(rows)
 }
 
-pub fn anonymous_field_value(
-    field: &str,
-    row: &AnonymousExportRow,
-    locale: Locale,
-) -> Option<String> {
-    anonymous_value(field, row, locale).map(|value| value.into_text(false))
+pub fn anonymous_field_value(field: &str, row: &AnonymousExportRow) -> Option<String> {
+    anonymous_value(field, row).map(|value| value.into_text(false))
 }
 
-fn anonymous_value(field: &str, row: &AnonymousExportRow, locale: Locale) -> Option<ExportValue> {
+fn anonymous_value(field: &str, row: &AnonymousExportRow) -> Option<ExportValue> {
     use ExportValue::{Integer, Minutes, Plain};
 
     let end = row.end_time.unwrap_or(row.observed_until);
@@ -112,10 +107,7 @@ fn anonymous_value(field: &str, row: &AnonymousExportRow, locale: Locale) -> Opt
     Some(match field {
         "record_type" => Plain("anonymous".into()),
         "source_key" => Plain("anonymous".into()),
-        "source_name" => Plain(crate::domain::localization::text(
-            locale,
-            "native.export.anonymousActivity",
-        )),
+        "source_name" => Plain(ANONYMOUS_ACTIVITY_NAME.into()),
         "start_time" => Plain(ms_to_datetime_str(row.start_time)),
         "end_time" => Plain(ms_to_datetime_str(end)),
         "duration_ms" => Integer(duration),
@@ -127,13 +119,6 @@ fn anonymous_value(field: &str, row: &AnonymousExportRow, locale: Locale) -> Opt
         "start_hour" => Integer(ms_to_local_hour(row.start_time)),
         _ => return None,
     })
-}
-
-pub async fn load_export_locale(pool: &Pool<Sqlite>) -> Result<Locale, String> {
-    let language = load_language_setting(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Locale::from_tag(language.as_deref()))
 }
 
 pub fn validate_time_range(start_time: Option<i64>, end_time: Option<i64>) -> Result<(), String> {
@@ -331,11 +316,11 @@ impl ExportRow<'_> {
         self.timing().2
     }
 
-    pub(super) fn value(&self, field: &str, locale: Locale) -> Option<ExportValue> {
+    pub(super) fn value(&self, field: &str) -> Option<ExportValue> {
         use ExportValue::{Integer, Minutes, Plain, Text};
 
         if let Self::Anonymous(row) = self {
-            return anonymous_value(field, row, locale);
+            return anonymous_value(field, row);
         }
         let (start, end, duration) = self.timing();
         Some(match field {

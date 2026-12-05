@@ -33,8 +33,7 @@ pub async fn removable_apps(
         return Ok(Vec::new());
     }
     let references: Vec<String> = sqlx::query_scalar(
-        "SELECT exe_name FROM sessions UNION SELECT exe_name FROM import_exact_sessions
-         UNION SELECT exe_name FROM import_time_buckets
+        "SELECT exe_name FROM sessions
          UNION SELECT substr(key, length('__app_override::')+1) FROM settings WHERE key GLOB '__app_override::*'
          UNION SELECT substr(key, length('__app_link::')+1) FROM settings WHERE key GLOB '__app_link::*'
          UNION SELECT value FROM settings WHERE key GLOB '__app_link::*'",
@@ -46,39 +45,11 @@ pub async fn removable_apps(
         .collect())
 }
 
-pub async fn removable_domains(
-    tx: &mut Tx<'_>,
-    candidates: &[String],
-) -> Result<Vec<String>, sqlx::Error> {
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    sqlx::query_scalar(
-        "SELECT normalized_domain FROM web_favicon_cache AS icons
-         WHERE normalized_domain IN (SELECT value FROM json_each(?))
-           AND NOT EXISTS (SELECT 1 FROM web_activity_segments WHERE normalized_domain = icons.normalized_domain)",
-    )
-    .bind(serde_json::json!(candidates).to_string())
-    .fetch_all(&mut **tx)
-    .await
-}
-
 pub async fn prune_apps(tx: &mut Tx<'_>, candidates: &[String]) -> Result<(), sqlx::Error> {
     let keys = removable_apps(tx, candidates).await?;
     sqlx::query("DELETE FROM icon_cache WHERE exe_name IN (SELECT value FROM json_each(?))")
         .bind(serde_json::json!(keys).to_string())
         .execute(&mut **tx)
         .await?;
-    Ok(())
-}
-
-pub async fn prune_domains(tx: &mut Tx<'_>, candidates: &[String]) -> Result<(), sqlx::Error> {
-    let keys = removable_domains(tx, candidates).await?;
-    sqlx::query(
-        "DELETE FROM web_favicon_cache WHERE normalized_domain IN (SELECT value FROM json_each(?))",
-    )
-    .bind(serde_json::json!(keys).to_string())
-    .execute(&mut **tx)
-    .await?;
     Ok(())
 }

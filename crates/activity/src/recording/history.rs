@@ -18,7 +18,6 @@ pub(super) async fn load(
     app: Option<String>,
     titles: bool,
     last_sample: Option<i64>,
-    locale: crate::Locale,
 ) -> Result<HistoryDay, String> {
     let now = unix_timestamp_millis_i64();
     let (start, end) = local_day_range_at(day)?;
@@ -29,18 +28,13 @@ pub(super) async fn load(
     let live = last_sample.unwrap_or(now).min(now);
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let mapping = load_app_settings_snapshot_in_tx(&mut tx).await?;
-    let minimum_key = if app.is_some() {
-        "__ui_detail_min_secs"
-    } else {
-        "min_session_secs"
-    };
     let minimum_seconds = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?")
-        .bind(minimum_key)
+        .bind("min_session_secs")
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| e.to_string())?
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(if app.is_some() { 60 } else { 300 })
+        .unwrap_or(300)
         .clamp(0, 600);
     let merge_gap = merge_gap_ms(&mut tx).await?;
 
@@ -62,7 +56,6 @@ pub(super) async fn load(
                 &r.exe_name
             },
             &r.app_name,
-            locale,
         ) {
             use chrono::{Local, TimeZone, Timelike};
             let mut a = r.start_time.max(start);
@@ -107,7 +100,7 @@ pub(super) async fn load(
         let r = &rows.sessions[span.value];
         let source = sources
             .entry((r.exe_name.as_str(), r.app_name.as_str()))
-            .or_insert_with(|| TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale));
+            .or_insert_with(|| TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name));
         let Some(source) = source.as_ref() else {
             continue;
         };
@@ -117,14 +110,12 @@ pub(super) async fn load(
         let (lo, hi) = (span.start_ms, span.end_ms);
         let mut detail = Vec::new();
         if titles && source.key != ANONYMOUS_ACTIVITY_KEY {
-            if r.origin == "native" {
-                if let Some(items) = samples.get(&r.id) {
-                    for t in items {
-                        let a = t.start_time.max(lo);
-                        let b = t.end_time.unwrap_or(hi).min(hi);
-                        if b > a && !t.title.trim().is_empty() {
-                            detail.push((a, b, t.title.clone()));
-                        }
+            if let Some(items) = samples.get(&r.id) {
+                for t in items {
+                    let a = t.start_time.max(lo);
+                    let b = t.end_time.unwrap_or(hi).min(hi);
+                    if b > a && !t.title.trim().is_empty() {
+                        detail.push((a, b, t.title.clone()));
                     }
                 }
             }
@@ -153,7 +144,7 @@ pub(super) async fn load(
             end: hi,
             group_duration: 0,
             group_id: id,
-            current: r.origin == "native" && r.end_time.is_none() && hi == live && end > now,
+            current: r.end_time.is_none() && hi == live && end > now,
             titles: detail,
         });
     }

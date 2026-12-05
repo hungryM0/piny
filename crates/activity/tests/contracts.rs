@@ -1,4 +1,4 @@
-#[path = "../../test-support/recording.rs"]
+#[path = "contracts/fixture.rs"]
 mod fixture;
 #[path = "contracts/storage.rs"]
 mod storage;
@@ -27,21 +27,9 @@ fn resident_recorder_rebuilds_hourly_activity_from_existing_sessions() -> Result
         pool.clone(),
         signals.clone(),
     ));
-    let storage = patina_activity::StorageOperations::new(
-        root.path(),
-        &db,
-        pool.clone(),
-        signals,
-        runtime.handle().clone(),
-    );
     let initial = runtime.block_on(patina_activity::load_app_preferences(pool.clone()))?;
-    let mut maintenance = patina_activity::ActivityMaintenance::start(
-        &runtime,
-        pool.clone(),
-        bridges,
-        storage,
-        &initial,
-    );
+    let mut maintenance =
+        patina_activity::ActivityMaintenance::start(&runtime, pool.clone(), bridges, &initial);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
@@ -69,40 +57,28 @@ fn seed_history_day(db: &std::path::Path) -> Result<i64, Error> {
         .with_ymd_and_hms(2024, 1, 15, 0, 0, 0)
         .single()
         .unwrap();
-    fixture::seed_profile_on(db, false, start.date_naive())?;
+    fixture::seed_profile_on(db, start.date_naive())?;
     Ok(start.timestamp_millis())
 }
 
 #[test]
-fn history_exact_and_bucket_data() -> Result<(), Error> {
+fn history_reads_native_and_anonymous_activity() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let db = root.path().join("patina.db");
     let start = seed_history_day(&db)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async{
-        let mut c=SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
-        sqlx::query("INSERT INTO import_time_buckets(batch_id,fingerprint,exe_name,app_name,bucket_start_time,duration) VALUES('test','bucket','bucket.exe','Bucket',?,120000)").bind(start+2*3600000).execute(&mut c).await?;
-        Ok::<_,Error>(())
-    })?;
     let queries =
         patina_activity::ActivityQueries::new(rt.block_on(patina_activity::open_database(&db))?);
-    let day =
-        rt.block_on(queries.history(start, None, false, patina_activity::Locale::EnUs, None))?;
-    assert_eq!(day.apps.iter().map(|a| a.2).sum::<i64>(), 72 * 60000);
+    let day = rt.block_on(queries.history(start, None, false, None))?;
+    assert_eq!(day.apps.iter().map(|a| a.2).sum::<i64>(), 70 * 60000);
     assert_eq!(
         day.records.iter().map(|r| r.end - r.start).sum::<i64>(),
         70 * 60000
     );
-    assert!(!day.records.iter().any(|r| r.key == "bucket.exe"));
-    let writer = rt.block_on(queries.history(
-        start,
-        Some("writer.exe".into()),
-        true,
-        patina_activity::Locale::EnUs,
-        None,
-    ))?;
+    assert!(day.records.iter().any(|r| r.name == "匿名"));
+    let writer = rt.block_on(queries.history(start, Some("writer.exe".into()), true, None))?;
     assert_eq!(
         writer.records.iter().map(|r| r.end - r.start).sum::<i64>(),
         20 * 60000
@@ -111,7 +87,7 @@ fn history_exact_and_bucket_data() -> Result<(), Error> {
 }
 
 #[test]
-fn detail_preferences_and_current_activity() -> Result<(), Error> {
+fn history_distinguishes_open_and_closed_native_activity() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let db = root.path().join("patina.db");
     seed(&db)?;
@@ -119,43 +95,23 @@ fn detail_preferences_and_current_activity() -> Result<(), Error> {
         .enable_all()
         .build()?;
     let pool = rt.block_on(patina_activity::open_database(&db))?;
-    let preferences =
-        patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
     let queries = patina_activity::ActivityQueries::new(pool.clone());
     rt.block_on(async {
-        assert_eq!(preferences.detail_zoom(None).await?, 24.0);
-        assert_eq!(preferences.history_zoom(None).await?, 4.0);
-        preferences.history_zoom(Some(8.)).await?;
-        preferences.detail_zoom(Some(8.2)).await?;
-        assert_eq!(preferences.detail_zoom(None).await?, 8.2);
-        assert_eq!(preferences.history_zoom(None).await?, 8.0);
-        for value in [0.0, 25.0, f32::NAN] {
-            assert!(preferences.detail_zoom(Some(value)).await.is_err());
-        }
-        assert_eq!(preferences.detail_zoom(None).await?, 8.2);
-        preferences.set_history_minimum(true, 120).await?;
         let now = Local::now().timestamp_millis();
         let mut c = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
         sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES('live-fixture.exe','Live fixture',?,NULL,0)")
             .bind(now - 120_000).execute(&mut c).await?;
-        let day = queries.history(now, Some("live-fixture.exe".into()), true, patina_activity::Locale::EnUs, Some(now)).await?;
-        assert_eq!(day.minimum_seconds, 120);
+        let day = queries.history(now, Some("live-fixture.exe".into()), true, Some(now)).await?;
         assert!(day.records.iter().any(|r| r.current));
         assert!(day.records.iter().all(|r| r.end <= Local::now().timestamp_millis()));
         sqlx::query("UPDATE sessions SET end_time=?,duration=120000 WHERE exe_name='live-fixture.exe'")
             .bind(now).execute(&mut c).await?;
-        let closed = queries.history(now, Some("live-fixture.exe".into()), true, patina_activity::Locale::EnUs, Some(now)).await?;
+        let closed = queries.history(now, Some("live-fixture.exe".into()), true, Some(now)).await?;
         assert!(!closed.records.is_empty());
         assert!(closed.records.iter().all(|r| !r.current));
         Ok::<_, Error>(())
     })?;
     rt.block_on(pool.close());
-    let reopened = patina_activity::Preferences::new(
-        rt.block_on(patina_activity::open_database(&db))?,
-        patina_activity::Locale::EnUs,
-    );
-    assert_eq!(rt.block_on(reopened.detail_zoom(None))?, 8.2);
-    assert_eq!(rt.block_on(reopened.history_zoom(None))?, 8.0);
     Ok(())
 }
 
@@ -205,7 +161,7 @@ async fn app_management_saves_and_unlinks_observed_helper_executables() -> Resul
         );
     }
     let day = patina_activity::ActivityQueries::new(pool)
-        .load_day_summary_at(start + 180_000, patina_activity::Locale::ZhCn)
+        .load_day_summary_at(start + 180_000)
         .await?;
     let group = day.apps.iter().find(|a| a.key == "douyin.exe").unwrap();
     assert_eq!(group.name, "抖音");
@@ -235,7 +191,7 @@ fn app_management_and_preferences_reject_stale_edits_without_partial_writes() ->
         .build()?;
     let pool = rt.block_on(patina_activity::open_database(&db))?;
     let app_management = patina_activity::AppManagement::new(pool.clone());
-    let preferences = patina_activity::Preferences::new(pool, patina_activity::Locale::EnUs);
+    let preferences = patina_activity::Preferences::new(pool);
     rt.block_on(async {
         let rules = app_management.load_app_rules().await?;
         let mut studio = rules
@@ -283,27 +239,14 @@ fn app_management_and_preferences_reject_stale_edits_without_partial_writes() ->
         p.timeline_merge_gap_secs = 240;
         preferences.save_preferences(old.clone(), p.clone()).await?;
         p.timeline_merge_gap_secs = 60;
-        p.theme = patina_activity::Theme::Dark;
+        p.titles = !old.titles;
         assert!(matches!(
             preferences.save_preferences(old.clone(), p).await,
             Err(patina_activity::ActivityError::Conflict(_))
         ));
         let saved = preferences.preferences().await?;
         assert_eq!(saved.timeline_merge_gap_secs, 240);
-        assert_eq!(saved.theme, old.theme);
-        let mut translated = saved.clone();
-        translated.locale = patina_activity::Locale::RuRu;
-        preferences
-            .save_preferences(saved.clone(), translated)
-            .await?;
-        let mut concurrent = saved.clone();
-        concurrent.theme = patina_activity::Theme::Dark;
-        preferences.save_preferences(saved, concurrent).await?;
-        assert_eq!(preferences.locale(), patina_activity::Locale::RuRu);
-        assert_eq!(
-            preferences.preferences().await?.locale,
-            preferences.locale()
-        );
+        assert_eq!(saved.titles, old.titles);
         Ok::<_, Error>(())
     })?;
     Ok(())
@@ -328,7 +271,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
         .earliest()
         .unwrap()
         .timestamp_millis();
-    let trends = rt.block_on(queries.trends(Some((noon, noon)), patina_activity::Locale::EnUs))?;
+    let trends = rt.block_on(queries.trends(Some((noon, noon))))?;
     let day_start = Local::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -338,7 +281,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
         .unwrap()
         .timestamp_millis();
     assert_eq!(trends.earliest, Some(day_start - 30 * 60_000));
-    let read = || queries.load_day_summary_at(noon, patina_activity::Locale::EnUs);
+    let read = || queries.load_day_summary_at(noon);
     let data = rt.block_on(read())?;
     let minute = 60_000;
     assert_eq!(data.total_duration_ms, 70 * minute);
@@ -361,8 +304,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
     );
     assert_eq!(data.apps[0].source_color(Some(0x223344)), 0x223344);
     assert_eq!(data.apps[2].source_color(Some(0xff0000)), 0x8f98a8);
-    let history =
-        rt.block_on(queries.history(noon, None, false, patina_activity::Locale::EnUs, None))?;
+    let history = rt.block_on(queries.history(noon, None, false, None))?;
     assert_eq!(
         history.app_source_color("studio.exe", None),
         patina_activity::default_app_color("studio.exe")
@@ -401,8 +343,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
     let data = rt.block_on(read())?;
     assert_eq!(data.apps[0].source_color(Some(0x223344)), 0xfefefe);
     assert_eq!(data.apps[0].source_color(None), 0xfefefe);
-    let history =
-        rt.block_on(queries.history(noon, None, false, patina_activity::Locale::EnUs, None))?;
+    let history = rt.block_on(queries.history(noon, None, false, None))?;
     assert_eq!(
         history.app_source_color("studio.exe", Some(0x223344)),
         0xfefefe
@@ -414,8 +355,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
             .execute(&mut connection).await?;
         Ok::<(), sqlx::Error>(())
     })?;
-    let history =
-        rt.block_on(queries.history(noon, None, false, patina_activity::Locale::EnUs, None))?;
+    let history = rt.block_on(queries.history(noon, None, false, None))?;
     assert_eq!(
         history.app_source_color("studio.exe", Some(0x223344)),
         0x223344
@@ -436,13 +376,7 @@ fn day_summary_splits_usage_at_midnight_and_reflects_app_edits() -> Result<(), E
     rt.block_on(pool.close());
     let reopened = rt.block_on(patina_activity::open_database(&db))?;
     let history = rt.block_on(
-        patina_activity::ActivityQueries::new(reopened.clone()).history(
-            noon,
-            None,
-            false,
-            patina_activity::Locale::EnUs,
-            None,
-        ),
+        patina_activity::ActivityQueries::new(reopened.clone()).history(noon, None, false, None),
     )?;
     assert_eq!(
         history.app_source_color("studio.exe", None),

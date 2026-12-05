@@ -1,8 +1,8 @@
+use super::signing::{Artifact, Config, Manifest};
 use super::{
     EXECUTABLE, MANIFEST, Result, TARGETS, Target, Version, arch, assets, installer_name, version,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use patina_updater::{Artifact, Config, Manifest};
 use std::{
     collections::BTreeMap,
     env,
@@ -27,8 +27,6 @@ fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<PathBuf> {
         "build",
         "--locked",
         "--release",
-        "--features",
-        "distribution",
         "--target",
         triple(target),
         "--message-format=json-render-diagnostics",
@@ -91,6 +89,7 @@ fn package_target(
     }
     let status = command
         .current_dir(root)
+        .args(["/INPUTCHARSET", "UTF8"])
         .arg("/V2")
         .arg(format!("/DAPP_VERSION={version}"))
         .arg(format!(

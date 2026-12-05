@@ -19,19 +19,15 @@ async fn history_reads_keep_half_open_ranges_open_facts_and_private_anonymous_ro
         (3,'Editor','editor.exe','at end',3000,4000,1000,3000),
         (4,'Editor','editor.exe','open',8000,NULL,NULL,8000);
         INSERT INTO session_title_samples(session_id,title,start_time,end_time) VALUES(2,'closed title',0,1000);
-        INSERT INTO import_batches(id,imported_at,source_name,source_kind,source_fingerprint) VALUES('test',0,'test','test','test');
-        INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,window_title,start_time,end_time,duration)
-            VALUES('test','one','Imported','imported.exe','imported',500,3500,3000);
-        INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web) VALUES('closed',1000,2000,2000,1),('open',6000,NULL,7000,0);")
+        INSERT INTO anonymous_activity(id,start_time,end_time,observed_until) VALUES('closed',1000,2000,2000),('open',6000,NULL,7000);")
         .await.unwrap();
     for titles in [false, true] {
         let range = load_history_range(&pool, 0, 3000, 10000, titles)
             .await
             .unwrap();
-        assert_eq!(range.sessions.len(), 3);
+        assert_eq!(range.sessions.len(), 2);
         assert_eq!(range.sessions[0].id, 2);
-        assert_eq!(range.sessions[1].origin, "import_exact");
-        let anonymous = &range.sessions[2];
+        let anonymous = &range.sessions[1];
         assert_eq!(anonymous.exe_name, "activity:anonymous");
         assert_eq!(
             (anonymous.app_name.as_str(), anonymous.window_title.as_str()),
@@ -81,7 +77,7 @@ async fn history_reads_keep_half_open_ranges_open_facts_and_private_anonymous_ro
     assert_eq!(earliest_activity_start(&pool).await.unwrap(), Some(-1000));
     assert_eq!(
         recorded_executable_names(&pool).await.unwrap(),
-        ["editor.exe", "imported.exe"]
+        ["editor.exe"]
     );
     pool.close().await;
 }

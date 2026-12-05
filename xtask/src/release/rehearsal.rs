@@ -1,6 +1,6 @@
+use super::signing::Config;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use patina_updater::Config;
 use std::{env, io::Write, path::PathBuf, process::Command};
 
 #[test]
@@ -81,18 +81,17 @@ fn sign_product_installers_with_disposable_key() -> Result<()> {
         println!("Verified {} {} with disposable key", t.key(), version);
     }
     if target.is_none() {
-        let notes = changelog::read(root, &version)?.app();
         assets::prepare(
             &dist,
             &version,
-            &notes,
+            "",
             &config,
             &assets::read_build_installers(&input, &version, "example/patina", &config)?,
         )?;
         assets::verify_assets(
             &dist,
             &version,
-            &notes,
+            "",
             &config,
             &assets::read_build_installers(&input, &version, "example/patina", &config)?,
         )?;

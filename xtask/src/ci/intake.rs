@@ -42,12 +42,6 @@ fn size(changes: &[Change]) -> Result<()> {
     }
     Ok(())
 }
-fn ui(path: &str) -> bool {
-    (path.starts_with("apps/patina-ui/src/features/")
-        || path.starts_with("apps/patina-ui/src/windows/")
-        || path.starts_with("crates/quietpro/src/"))
-        && !risk::test_path(path)
-}
 fn owner(p: &str) -> Option<String> {
     let (kind, rest) = p.split_once('/')?;
     if !matches!(kind, "apps" | "crates") {
@@ -65,8 +59,6 @@ fn governance(p: &str) -> bool {
 fn rules(files: &[Change], errors: &mut Vec<String>) {
     let media=Regex::new(r"(?i)\.(?:png|apng|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|heif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpe?g)$").unwrap();
     let review=Regex::new(r"(?i)(?:^|[/_.-])(?:review|evidence|before|after|demo|screenshot|screen[-_]?recording)(?:$|[/_.-])").unwrap();
-    let colored=Regex::new(r#"(?i)(?:\b(?:rgb|rgba|hsla?)\s*\(\s*(?:0x|\d)|["']#[0-9a-f]{3,8}\b|\.rounded\s*\(\s*px\s*\(\s*\d)"#).unwrap();
-    let text=Regex::new(r#"\.(?:child|tooltip|placeholder|accessible_name|accessibility_label)\s*\(\s*"[^"]*[\p{L}][^"]*""#).unwrap();
     for f in files {
         let p = f.path.as_str();
         if governance(p) {
@@ -77,16 +69,16 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
                 || p.starts_with("desktop/")
                 || p.ends_with(".ts")
                 || p.ends_with(".tsx")
-                || p.ends_with(".css"))
+                || p.ends_with(".css")
+                || p.starts_with("apps/patina-ui/")
+                || p.starts_with("crates/quietpro/")
+                || p.starts_with("locales/"))
         {
             errors.push(format!("retired-or-unowned-tree-path: {p}"))
         }
         if f.status == b'A'
             && media.is_match(p)
-            && (review.is_match(p)
-                || !(p.starts_with("apps/patina/assets/")
-                    || p.starts_with("apps/patina-ui/assets/")
-                    || p.starts_with("crates/quietpro/assets/")))
+            && (review.is_match(p) || !p.starts_with("apps/patina/assets/"))
         {
             errors.push(format!(
                 "repository-review-media-added: attach {p} outside the repository"
@@ -96,23 +88,6 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
             if line.contains('\u{feff}') || line.contains("\u{ef}\u{bb}\u{bf}") {
                 errors.push(format!("encoding-marker-added: {p}"));
                 break;
-            }
-        }
-        if ui(p) && !p.starts_with("crates/quietpro/src/theme") {
-            let code = f
-                .lines
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.starts_with("//"));
-            if code.clone().any(|s| colored.is_match(s)) {
-                errors.push(format!(
-                    "hardcoded-visual-style: use Quiet Pro tokens in {p}"
-                ))
-            }
-            if code.clone().any(|s| text.is_match(s)) {
-                errors.push(format!(
-                    "hardcoded-ui-copy: use the locale owner for labels in {p}"
-                ))
             }
         }
     }
@@ -259,32 +234,6 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
                 "validation-chain-weakened: Cargo test targets or workspace scope changed in {}",
                 f.path
             ))
-        }
-    }
-    let new_features = files
-        .iter()
-        .filter(|f| f.status == b'A')
-        .filter_map(|f| {
-            f.path
-                .strip_prefix("apps/patina-ui/src/features/")?
-                .split_once('/')
-                .map(|(name, _)| name)
-        })
-        .collect::<BTreeSet<_>>();
-    if !new_features.is_empty() {
-        let existing = git::blob(root, base, "apps/patina-ui/src/features/mod.rs")?;
-        let features = syn::parse_file(&existing)?
-            .items
-            .into_iter()
-            .filter_map(|item| match item {
-                syn::Item::Mod(m) => Some(m.ident.to_string()),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-        for feature in new_features {
-            if !features.contains(feature) {
-                failures.push(format!("suspicious-new-feature-owner: {feature} is absent from the trusted feature tree"));
-            }
         }
     }
     let owners = files

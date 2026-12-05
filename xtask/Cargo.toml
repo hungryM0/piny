@@ -13,13 +13,7 @@ toml = "1"
 regex = "1"
 sha2 = "0.10"
 base64 = "0.22"
-patina-updater = { path = "../crates/updater", default-features = false }
+minisign-verify = "0.2.5"
 url = "2"
 tempfile = "3"
 toml_edit = "0.25"
-patina-i18n-codegen = { path = "../crates/i18n/codegen" }
-zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-roxmltree = "0.21"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading"] }

@@ -1,8 +1,4 @@
 use chrono::Utc;
-use patina_storage::schema::{
-    ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL, IMPORT_DATA_ISOLATION_SCHEMA_SQL,
-    IMPORT_DATA_SCHEMA_SQL,
-};
 use serde::Serialize;
 use sqlx::{Executor, Row, SqlitePool};
 use std::time::Instant;
@@ -45,12 +41,9 @@ struct QueryPlanMetadata {
 
 async fn create_pool() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-    pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-    pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
+    crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
         .await
         .unwrap();
-    pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
     pool
 }
 
@@ -242,7 +235,7 @@ async fn seed_activity_projections(pool: &SqlitePool) {
             sqlx::query(
                 "INSERT INTO activity_hourly_effective(
                        bucket_start_ms, bucket_end_ms, app_key, raw_exe_name,
-                       display_app_name, origin, source_id, effective_duration_ms,
+                       display_app_name, source_id, effective_duration_ms,
                        computed_revision, updated_at_ms
                      ) VALUES (?, ?, ?, ?, ?, 'native', ?, ?, 1, ?)",
             )
@@ -263,7 +256,6 @@ async fn seed_activity_projections(pool: &SqlitePool) {
         sqlx::query(
             "INSERT INTO recorded_app_catalog(
                    app_key, raw_exe_name, display_app_name, last_seen_ms,
-                   has_native_records, has_import_exact_records, has_import_bucket_records,
                    computed_revision, updated_at_ms
                  ) VALUES (?, ?, ?, ?, 1, 0, 0, 1, ?)",
         )
@@ -284,7 +276,7 @@ async fn measure_hourly_projection(pool: &SqlitePool) -> QueryMeasurement {
                           display_app_name, effective_duration_ms
                    FROM activity_hourly_effective
                    WHERE bucket_start_ms < ? AND bucket_end_ms > ?
-                   ORDER BY bucket_start_ms ASC, app_key ASC, origin ASC, source_id ASC";
+                   ORDER BY bucket_start_ms ASC, app_key ASC, source_id ASC";
     let plan = explain_query(pool, sql, &[RANGE_END_MS, RANGE_START_MS]).await;
     let started_at = Instant::now();
     let rows = sqlx::query(sql)
@@ -302,7 +294,7 @@ async fn measure_hourly_projection(pool: &SqlitePool) -> QueryMeasurement {
 }
 
 async fn measure_catalog_projection(pool: &SqlitePool) -> QueryMeasurement {
-    let sql = "SELECT raw_exe_name, display_app_name, last_seen_ms, has_native_records
+    let sql = "SELECT raw_exe_name, display_app_name, last_seen_ms
                    FROM recorded_app_catalog
                    ORDER BY last_seen_ms DESC, raw_exe_name ASC LIMIT 60";
     let plan = explain_query(pool, sql, &[]).await;

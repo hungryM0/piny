@@ -1,10 +1,7 @@
 mod audit;
 mod check;
 mod ci;
-#[cfg(windows)]
-mod dev;
 mod docs;
-mod i18n;
 mod release;
 
 use std::{env, error::Error, path::Path};
@@ -13,18 +10,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
-        #[cfg(windows)]
-        None | Some("dev") => dev::run(root, args.collect())?,
-        #[cfg(windows)]
-        Some(action @ ("--main" | "--today" | "--mini")) => {
-            dev::run(
-                root,
-                std::iter::once(action.to_owned()).chain(args).collect(),
-            )?;
-        }
         Some("check") => check::run(root, &args.collect::<Vec<_>>())?,
         Some("ci") => ci::run(root, &args.collect::<Vec<_>>())?,
-        Some("i18n") => i18n::run(root, args.collect())?,
         Some("release") => release::run(root, &args.collect::<Vec<_>>())?,
         Some("docs") => {
             let args = args.collect::<Vec<_>>();
@@ -47,8 +34,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             audit::run(root, offline)?;
         }
-        Some("--help" | "-h" | "help") => println!(
-            "cargo xtask dev [--main|--today|--mini] (Windows)\ncargo xtask check [tools|native]\ncargo xtask docs check [--archives]\ncargo xtask i18n --help\ncargo xtask ci intake|candidate\ncargo xtask audit [--offline]\ncargo xtask release --help"
+        None | Some("--help" | "-h" | "help") => println!(
+            "cargo xtask check [tools|native]\ncargo xtask docs check [--archives]\ncargo xtask ci intake|candidate\ncargo xtask audit [--offline]\ncargo xtask release --help"
         ),
         _ => return Err("Unknown task. Run cargo xtask --help.".into()),
     }

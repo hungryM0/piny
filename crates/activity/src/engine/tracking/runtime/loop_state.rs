@@ -553,13 +553,12 @@ mod tests {
 
     use super::*;
     use crate::data::repositories::tracker_settings;
-    use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use sqlx::{Executor, SqlitePool};
 
     async fn setup_test_db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool
@@ -893,14 +892,6 @@ mod tests {
             (false, false, true, 0, 400_000, 390_000, 390_000),
         ] {
             let pool = setup_test_db().await;
-            for schema in [
-                db_schema::IMPORT_DATA_SCHEMA_SQL,
-                db_schema::IMPORT_DATA_ISOLATION_SCHEMA_SQL,
-                db_schema::ACTIVITY_READ_MODELS_SCHEMA_SQL,
-                crate::data::repositories::anonymous_activity::SCHEMA_SQL,
-            ] {
-                pool.execute(schema).await.unwrap();
-            }
             let data = TrackingRuntimeDataStore::new(pool.clone());
             let mut current = previous.clone();
             current.is_afk = afk;
@@ -1032,41 +1023,5 @@ mod tests {
         assert!(!state.app_tracking_enabled);
         assert!(!state.capture_window_title);
         assert!(state.tracking_status.is_tracking_active);
-    }
-
-    #[tokio::test]
-    async fn patina_mini_tracks_under_the_application_policy() {
-        let pool = setup_test_db().await;
-        let data = TrackingRuntimeDataStore::new(pool);
-        let pause_state = TrackingPauseRuntimeState::default();
-        let title_state = TitleRecordingRuntimeState::default();
-        let mut cache = TrackingSettingsCache::default();
-        let window = tracker::WindowInfo {
-            hwnd: "0x200".into(),
-            root_owner_hwnd: "0x200".into(),
-            process_id: 456,
-            window_class: "Chrome_WidgetWin_1".into(),
-            title: "Patina Mini".into(),
-            exe_name: "Patina.exe".into(),
-            process_path: r"C:\Program Files\Patina\Patina.exe".into(),
-            app_user_model_id: String::new(),
-            is_afk: false,
-            idle_time_ms: 0,
-        };
-
-        let (state, _) = load_tracking_loop_state(
-            &data,
-            &pause_state,
-            &title_state,
-            &window,
-            1_000,
-            &SustainedParticipationRuntimeState::default(),
-            &mut cache,
-        )
-        .await;
-
-        assert!(state.app_tracking_enabled);
-        assert!(state.tracking_status.is_tracking_active);
-        assert_eq!(state.tracked_window.title, "Patina Mini");
     }
 }

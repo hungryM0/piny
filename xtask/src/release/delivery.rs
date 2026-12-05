@@ -228,7 +228,7 @@ pub fn sync_mirror(dir: &Path, repo: &str) -> Result<()> {
     publish_mirror_files(
         dir,
         &next,
-        &patina_updater::Config::bundled(),
+        &super::signing::Config::bundled(),
         |path, key, manifest| bucket.publish(path, key, manifest, &downloaded),
     )?;
     let old = bucket.list("desktop/releases/", true)?;
@@ -255,8 +255,8 @@ pub fn sync_mirror(dir: &Path, repo: &str) -> Result<()> {
 
 pub(super) fn publish_mirror_files(
     dir: &Path,
-    next: &patina_updater::Manifest,
-    config: &patina_updater::Config,
+    next: &super::signing::Manifest,
+    config: &super::signing::Config,
     mut publish: impl FnMut(&Path, &str, bool) -> Result<()>,
 ) -> Result<()> {
     let ver = version(&next.version)?;

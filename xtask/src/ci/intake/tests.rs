@@ -9,7 +9,7 @@ fn change(path: &str) -> Change {
         ..Change::default()
     }
 }
-const BODY: &str = "## Purpose\nFix the report.\n## Accepted Scope\nRefs #123\n## Changes\nFix the report heading.\n## Scope Boundary\n- In scope: report\n- Out of scope: other reports\n## Owner Check\n- UI owner: report page\n- Rust owner: report model\n- Why this placement fits: owner handles headings\n## Risk Review\n- Tracking correctness: N/A\n- Local data safety: N/A\n- Privacy or security: N/A\n- Compatibility and migration: N/A\n- Failure and recovery behavior: N/A\n## UI Review\n- [x] UI follows Quiet Pro\n- [x] Screenshots attached externally\n- Affected states: empty\n- Keyboard and focus: unchanged order\n- Repeatable test or existing owner test: cargo test -p patina-ui\n## Validation\n- [x] \x60cargo xtask check\x60\n## Screenshots\nhttps://github.com/user-attachments/assets/test-id\n## Contributor Checklist\n- [x] Completed owner review.";
+const BODY: &str = "## Purpose\nFix the report.\n## Accepted Scope\nRefs #123\n## Changes\nFix the report heading.\n## Scope Boundary\n- In scope: report\n- Out of scope: other reports\n## Owner Check\n- Rust owner: report model\n- Why this placement fits: owner handles headings\n## Risk Review\n- Tracking correctness: N/A\n- Local data safety: N/A\n- Privacy or security: N/A\n- Compatibility and migration: N/A\n- Failure and recovery behavior: N/A\n## Validation\n- [x] \x60cargo xtask check\x60\n## Contributor Checklist\n- [x] Completed owner review.";
 fn body_fails(body: &str, files: &[Change]) -> bool {
     let mut errors = vec![];
     body::assess(body, files, &mut errors);
@@ -17,58 +17,28 @@ fn body_fails(body: &str, files: &[Change]) -> bool {
 }
 
 #[test]
-fn intake_requires_accepted_scope_complete_visible_fields_and_external_evidence() {
-    let files = [change("apps/patina-ui/src/features/today/mod.rs")];
+fn intake_requires_accepted_scope_and_complete_fields() {
+    let files = [change("apps/patina/src/main.rs")];
     assert!(!body_fails(BODY, &files));
-    assert!(!body_fails(
-        &BODY.replace("- UI owner:", "- GPUI owner:"),
-        &files
-    ));
     for (old, new) in [
         ("Refs #123", "<!-- Refs #123 -->"),
         ("- In scope: report", "- In scope:"),
         ("- Rust owner: report model", "- Rust owner:"),
-        ("- UI owner: report page", "- UI owner:"),
         ("## Changes", "## Else"),
         ("[x] Completed", "[ ] Completed"),
-        ("[x] UI follows Quiet Pro", "[ ] UI follows Quiet Pro"),
-        ("cargo test -p patina-ui", "I looked at it"),
-        (
-            "https://github.com/user-attachments/assets/test-id",
-            "https://github.com/owner/project/blob/main/a.png",
-        ),
-        (
-            "https://github.com/user-attachments/assets/test-id",
-            "https://raw.githubusercontent.com/owner/a.png",
-        ),
-        (
-            "https://github.com/user-attachments/assets/test-id",
-            "<!-- https://example.org/review.png -->",
-        ),
     ] {
-        assert!(body_fails(&BODY.replace(old, new), &files), "{old}")
+        assert!(body_fails(&BODY.replace(old, new), &files), "{old}");
     }
-    assert!(!body_fails(
-        &BODY.replace(
-            "https://github.com/user-attachments/assets/test-id",
-            "https://images.example.org/review.png"
-        ),
-        &files
-    ));
 }
 #[test]
 fn docs_only_and_governance_evidence_match_actual_file_types() {
     let docs = BODY.replace("cargo xtask check", "cargo xtask docs check");
     assert!(!body_fails(&docs, &[change("docs/guide.md")]));
     let governed = docs.replace(
-        "## Screenshots",
-        "- [x] \x60cargo test -p xtask docs::\x60\n## Screenshots",
+        "## Contributor Checklist",
+        "- [x] \x60cargo test -p xtask docs::\x60\n## Contributor Checklist",
     );
-    for path in [
-        "CONTRIBUTING.md",
-        "docs/documentation.md",
-        "docs/quality.md",
-    ] {
+    for path in ["AGENTS.md", "docs/documentation.md", "docs/quality.md"] {
         assert!(body_fails(&docs, &[change(path)]), "{path}");
         assert!(!body_fails(&governed, &[change(path)]), "{path}");
         assert!(!body_fails(BODY, &[change(path)]), "{path}");
@@ -89,7 +59,7 @@ fn docs_only_and_governance_evidence_match_actual_file_types() {
     ));
     assert!(body_fails(&docs, &[change("Cargo.toml")]));
     assert!(!body_fails(
-        &BODY.replace("cargo xtask check", "cargo test --locked -p patina-ui"),
+        &BODY.replace("cargo xtask check", "cargo test --locked -p patina"),
         &[change("Cargo.toml")]
     ));
     assert!(body_fails(&docs, &[]));
@@ -126,7 +96,7 @@ fn metadata_keeps_unusual_paths_and_fails_closed_on_malformed_counts() {
     assert!(git::metadata(b"R100\0name\0", b"1\t0\tname\0").is_err());
 }
 #[test]
-fn manual_size_ownership_and_design_rules_apply_to_new_workspace() {
+fn manual_size_and_ownership_rules_apply_to_new_workspace() {
     assert!(!generated("dist/manual.rs"));
     assert!(
         size(&[Change {
@@ -166,13 +136,8 @@ fn manual_size_ownership_and_design_rules_apply_to_new_workspace() {
         ("docs/test.png", vec![], "repository-review-media-added"),
         (
             "apps/patina-ui/src/features/history/mod.rs",
-            vec![".child(\"Close\")"],
-            "hardcoded-ui-copy",
-        ),
-        (
-            "apps/patina-ui/src/features/history/mod.rs",
-            vec![".bg(rgb(0x123456))"],
-            "hardcoded-visual-style",
+            vec![],
+            "retired-or-unowned-tree-path",
         ),
         (
             "docs/text.md",
@@ -195,7 +160,7 @@ fn manual_size_ownership_and_design_rules_apply_to_new_workspace() {
     rules(
         &[Change {
             status: b'A',
-            ..change("apps/patina-ui/assets/about/icon.png")
+            ..change("apps/patina/assets/icons/icon.png")
         }],
         &mut errors,
     );
@@ -218,24 +183,24 @@ fn only_reachable_focused_positive_tests_cover_each_risk() {
             "#[test] fn existing() {}".into(),
         ),
         (
-            "apps/patina/tests/pages.rs".into(),
-            "#[path=\"pages/resident.rs\"] mod resident;".into(),
+            "apps/patina/tests/lifecycle.rs".into(),
+            "#[path=\"lifecycle/recording.rs\"] mod resident;".into(),
         ),
         (
-            "apps/patina/tests/pages/resident.rs".into(),
-            "#[test] fn checks_window() {}".into(),
+            "apps/patina/tests/lifecycle/recording.rs".into(),
+            "#[test] fn checks_recording() {}".into(),
         ),
         (
-            "apps/patina/tests/pages/unused.rs".into(),
+            "apps/patina/tests/lifecycle/unused.rs".into(),
             "#[test] fn disconnected() {}".into(),
         ),
     ]);
     let graph = registration::registered(&files, std::slice::from_ref(&owner)).unwrap();
     assert!(graph.contains("apps/patina/src/tests.rs"));
-    assert!(graph.contains("apps/patina/tests/pages/resident.rs"));
-    assert!(!graph.contains("apps/patina/tests/pages/unused.rs"));
-    let window = "apps/patina/src/window_process.rs";
-    let resident = "apps/patina/tests/pages/resident.rs";
+    assert!(graph.contains("apps/patina/tests/lifecycle/recording.rs"));
+    assert!(!graph.contains("apps/patina/tests/lifecycle/unused.rs"));
+    let window = "apps/patina/src/lifecycle.rs";
+    let resident = "apps/patina/tests/lifecycle/recording.rs";
     let evaluate = |files: &[Change], tests: &BTreeSet<String>| {
         let mut errors = vec![];
         risk::check(files, tests, &mut errors);
@@ -260,7 +225,7 @@ fn only_reachable_focused_positive_tests_cover_each_risk() {
     assert!(
         !evaluate(
             &[
-                change("apps/patina-ui/src/features/data/trend.rs"),
+                change("crates/activity/src/data/activity_read_model/mod.rs"),
                 change(resident)
             ],
             &graph
@@ -327,29 +292,26 @@ fn trusted_intake_reads_git_blobs_without_checking_out_or_executing_head() -> Re
         root.join("apps/patina/Cargo.toml"),
         "[package]\nname='patina'\nversion='1.0.0'\n",
     )?;
-    fs::write(root.join("apps/patina/src/lib.rs"), "mod window_process;\n")?;
-    fs::write(
-        root.join("apps/patina/src/window_process.rs"),
-        "fn open() {}\n",
-    )?;
+    fs::write(root.join("apps/patina/src/main.rs"), "mod lifecycle;\n")?;
+    fs::write(root.join("apps/patina/src/lifecycle.rs"), "fn open() {}\n")?;
     git_cmd(&["add", "."])?;
     git_cmd(&["commit", "-qm", "base"])?;
     let base = git_cmd(&["rev-parse", "HEAD"])?;
     fs::write(
-        root.join("apps/patina/src/window_process.rs"),
+        root.join("apps/patina/src/lifecycle.rs"),
         "fn open()->bool{true}\n",
     )?;
-    fs::create_dir_all(root.join("apps/patina/tests/pages"))?;
+    fs::create_dir_all(root.join("apps/patina/tests/lifecycle"))?;
     fs::write(
-        root.join("apps/patina/tests/pages/resident.rs"),
+        root.join("apps/patina/tests/lifecycle/recording.rs"),
         "#[test] fn opens(){ assert!(true); }\n",
     )?;
     git_cmd(&["add", "."])?;
     git_cmd(&["commit", "-qm", "unregistered"])?;
     let bad = git_cmd(&["rev-parse", "HEAD"])?;
     fs::write(
-        root.join("apps/patina/tests/pages.rs"),
-        "#[path=\"pages/resident.rs\"] mod resident;\n",
+        root.join("apps/patina/tests/lifecycle.rs"),
+        "#[path=\"lifecycle/recording.rs\"] mod resident;\n",
     )?;
     git_cmd(&["add", "."])?;
     git_cmd(&["commit", "-qm", "registered"])?;
@@ -363,6 +325,6 @@ fn trusted_intake_reads_git_blobs_without_checking_out_or_executing_head() -> Re
             .contains("risk-path-without-tests")
     );
     run(root, &args(good))?;
-    assert!(!root.join("apps/patina/tests/pages.rs").exists());
+    assert!(!root.join("apps/patina/tests/lifecycle.rs").exists());
     Ok(())
 }

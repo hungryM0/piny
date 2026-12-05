@@ -1,10 +1,3 @@
-# Release policy tests inspect workflow source contracts byte-for-byte.
 .github/workflows/*.yml text eol=lf
-
-# SQLx hashes the embedded migration bytes when creating a database.
-crates/storage/src/focus_history.sql text eol=lf
-crates/storage/src/web_recording_retirement.sql text eol=lf
-crates/storage/src/app_category_retirement.sql text eol=lf
-
-# The update fixture signature covers these exact bytes.
-crates/updater/tests/fixtures/feed/payload.bin -text
+crates/storage/src/sqlite_pool/promote_v29.sql text eol=lf
+xtask/src/release/fixtures/payload.bin -text

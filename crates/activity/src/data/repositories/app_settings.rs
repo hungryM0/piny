@@ -1,14 +1,7 @@
 use crate::data::sqlite_error::SqliteOperationError;
-use crate::domain::settings::{
-    parse_boolean_setting, DesktopBehaviorSettings, RemoteStatusBridgeSettings,
-};
+use crate::domain::settings::RemoteStatusBridgeSettings;
 use sqlx::{Pool, Row, Sqlite};
 
-const SHOW_TRAY_ICON_KEY: &str = "show_tray_icon";
-const CLOSE_BEHAVIOR_KEY: &str = "close_behavior";
-const LAUNCH_AT_LOGIN_KEY: &str = "launch_at_login";
-const START_MINIMIZED_KEY: &str = "start_minimized";
-const LANGUAGE_KEY: &str = "language";
 const REMOTE_STATUS_BRIDGE_ENABLED_KEY: &str = "remote_status_bridge_enabled";
 const REMOTE_STATUS_BRIDGE_URL_KEY: &str = "remote_status_bridge_url";
 const REMOTE_STATUS_BRIDGE_TOKEN_KEY: &str = "remote_status_bridge_token";
@@ -21,57 +14,6 @@ pub struct AppSettingMutation {
     pub value: String,
 }
 
-pub async fn load_desktop_behavior_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<DesktopBehaviorSettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)")
-        .bind(SHOW_TRAY_ICON_KEY)
-        .bind(CLOSE_BEHAVIOR_KEY)
-        .bind(LAUNCH_AT_LOGIN_KEY)
-        .bind(START_MINIMIZED_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut show_tray_icon = true;
-    let mut close_behavior_raw: Option<String> = None;
-    let mut launch_at_login_raw: Option<String> = None;
-    let mut start_minimized_raw: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            SHOW_TRAY_ICON_KEY => show_tray_icon = parse_boolean_setting(&value, true),
-            CLOSE_BEHAVIOR_KEY => close_behavior_raw = Some(value),
-            LAUNCH_AT_LOGIN_KEY => {
-                launch_at_login_raw = Some(value);
-            }
-            START_MINIMIZED_KEY => {
-                start_minimized_raw = Some(value);
-            }
-            _ => {}
-        }
-    }
-
-    let mut settings = DesktopBehaviorSettings::from_storage_values(
-        close_behavior_raw.as_deref(),
-        launch_at_login_raw.as_deref(),
-        start_minimized_raw.as_deref(),
-    );
-    settings.show_tray_icon = show_tray_icon;
-    Ok(settings)
-}
-
-pub async fn load_language_setting(pool: &Pool<Sqlite>) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(LANGUAGE_KEY)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row.try_get::<String, _>("value"))
-        .transpose()
-}
-
 pub async fn commit_app_setting_mutations(
     pool: &Pool<Sqlite>,
     mutations: &[AppSettingMutation],
@@ -80,15 +22,11 @@ pub async fn commit_app_setting_mutations(
         return Ok(());
     }
 
-    let anonymous_available = super::anonymous_activity::is_available(pool)
-        .await
-        .map_err(|error| SqliteOperationError::from_sqlx("inspect anonymous activity", error))?;
-
     let mut tx = pool.begin().await.map_err(|error| {
         SqliteOperationError::from_sqlx("start app settings transaction", error)
     })?;
 
-    commit_app_setting_mutations_in_tx(&mut tx, mutations, anonymous_available).await?;
+    commit_app_setting_mutations_in_tx(&mut tx, mutations).await?;
     tx.commit().await.map_err(|error| {
         SqliteOperationError::from_sqlx("commit app settings transaction", error)
     })?;
@@ -99,7 +37,6 @@ pub async fn commit_app_setting_mutations(
 pub(crate) async fn commit_app_setting_mutations_in_tx(
     tx: &mut sqlx::Transaction<'_, Sqlite>,
     mutations: &[AppSettingMutation],
-    anonymous_available: bool,
 ) -> Result<(), SqliteOperationError> {
     for mutation in mutations {
         validate_app_setting_mutation(mutation)?;
@@ -121,16 +58,14 @@ pub(crate) async fn commit_app_setting_mutations_in_tx(
             )
             .await
             .map_err(|error| SqliteOperationError::from_sqlx("seal paused tracking", error))?;
-            if anonymous_available {
-                super::anonymous_activity::seal_tx(
-                    tx,
-                    crate::platform::clock::unix_timestamp_millis_i64(),
-                )
-                .await
-                .map_err(|error| {
-                    SqliteOperationError::from_sqlx("seal paused anonymous activity", error)
-                })?;
-            }
+            super::anonymous_activity::seal_tx(
+                tx,
+                crate::platform::clock::unix_timestamp_millis_i64(),
+            )
+            .await
+            .map_err(|error| {
+                SqliteOperationError::from_sqlx("seal paused anonymous activity", error)
+            })?;
         }
     }
 
@@ -166,16 +101,6 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
             | "min_session_secs"
             | "tracking_paused"
             | "title_recording_enabled"
-            | "show_tray_icon"
-            | "close_behavior"
-            | "theme_mode"
-            | "window_scale"
-            | "language"
-            | "color_scheme_light"
-            | "color_scheme_dark"
-            | "launch_at_login"
-            | "start_minimized"
-            | "onboarding_completed"
             | "remote_status_bridge_enabled"
             | "remote_status_bridge_url"
             | "remote_status_bridge_token"
@@ -223,12 +148,11 @@ pub async fn load_remote_status_bridge_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema as db_schema;
-    use sqlx::{Executor, Row, SqlitePool};
+    use sqlx::{Row, SqlitePool};
 
     async fn setup_test_db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool
@@ -251,12 +175,12 @@ mod tests {
             &pool,
             &[
                 AppSettingMutation {
-                    key: "theme_mode".to_string(),
-                    value: "dark".to_string(),
+                    key: "idle_timeout_secs".to_string(),
+                    value: "900".to_string(),
                 },
                 AppSettingMutation {
-                    key: "language".to_string(),
-                    value: "en-US".to_string(),
+                    key: "remote_status_bridge_machine_id".to_string(),
+                    value: "workstation".to_string(),
                 },
             ],
         )
@@ -264,144 +188,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            load_setting(&pool, "theme_mode").await,
-            Some("dark".to_string())
+            load_setting(&pool, "idle_timeout_secs").await,
+            Some("900".to_string())
         );
         assert_eq!(
-            load_setting(&pool, "language").await,
-            Some("en-US".to_string())
+            load_setting(&pool, "remote_status_bridge_machine_id").await,
+            Some("workstation".to_string())
         );
-    }
-
-    #[tokio::test]
-    async fn tray_preference_round_trips_without_changing_residency() {
-        let pool = setup_test_db().await;
-        assert!(
-            load_desktop_behavior_settings(&pool)
-                .await
-                .unwrap()
-                .show_tray_icon
-        );
-        for (value, expected) in [
-            ("0", false),
-            ("1", true),
-            ("invalid", true),
-            ("false", false),
-        ] {
-            commit_app_setting_mutations(
-                &pool,
-                &[AppSettingMutation {
-                    key: "show_tray_icon".into(),
-                    value: value.into(),
-                }],
-            )
-            .await
-            .unwrap();
-            let settings = load_desktop_behavior_settings(&pool).await.unwrap();
-            assert_eq!(settings.show_tray_icon, expected);
-            assert!(settings.should_keep_running_in_background());
-        }
-        let result = commit_app_setting_mutations(
-            &pool,
-            &[
-                AppSettingMutation {
-                    key: "show_tray_icon".into(),
-                    value: "1".into(),
-                },
-                AppSettingMutation {
-                    key: "unrecognized_setting".into(),
-                    value: "1".into(),
-                },
-            ],
-        )
-        .await;
-        assert!(result.is_err());
-        assert!(
-            !load_desktop_behavior_settings(&pool)
-                .await
-                .unwrap()
-                .show_tray_icon
-        );
-    }
-
-    #[test]
-    fn retired_background_setting_cannot_change_hidden_startup() {
-        use crate::domain::settings::{StartupSource, StartupUiStrategy};
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let pool = setup_test_db().await;
-            assert_eq!(
-                load_desktop_behavior_settings(&pool)
-                    .await
-                    .unwrap()
-                    .startup_ui_strategy(StartupSource::Autostart),
-                StartupUiStrategy::OptimizeHidden
-            );
-            for value in ["0", "1", "false", "", "invalid"] {
-                sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('background_optimization', ?)")
-                    .bind(value)
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-                let settings = load_desktop_behavior_settings(&pool).await.unwrap();
-                assert_eq!(
-                    settings.startup_ui_strategy(StartupSource::Manual),
-                    StartupUiStrategy::OptimizeHidden,
-                    "{value}"
-                );
-                assert_eq!(
-                    load_setting(&pool, "background_optimization")
-                        .await
-                        .as_deref(),
-                    Some(value)
-                );
-            }
-            let result = commit_app_setting_mutations(
-                &pool,
-                &[
-                    AppSettingMutation {
-                        key: "language".into(),
-                        value: "en-US".into(),
-                    },
-                    AppSettingMutation {
-                        key: "background_optimization".into(),
-                        value: "0".into(),
-                    },
-                ],
-            )
-            .await;
-            assert!(result.is_err());
-            assert_eq!(load_language_setting(&pool).await.unwrap(), None);
-            assert_eq!(
-                load_setting(&pool, "background_optimization")
-                    .await
-                    .as_deref(),
-                Some("invalid")
-            );
-        });
-    }
-
-    #[tokio::test]
-    async fn language_setting_loads_raw_saved_value_and_preserves_missing_state() {
-        let pool = setup_test_db().await;
-
-        assert_eq!(load_language_setting(&pool).await.unwrap(), None);
-
-        for raw_value in ["zh-CN", "en-US", "future-language"] {
-            commit_app_setting_mutations(
-                &pool,
-                &[AppSettingMutation {
-                    key: "language".to_string(),
-                    value: raw_value.to_string(),
-                }],
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(
-                load_language_setting(&pool).await.unwrap(),
-                Some(raw_value.to_string())
-            );
-        }
     }
 
     #[tokio::test]
@@ -412,8 +205,8 @@ mod tests {
             &pool,
             &[
                 AppSettingMutation {
-                    key: "theme_mode".to_string(),
-                    value: "dark".to_string(),
+                    key: "idle_timeout_secs".to_string(),
+                    value: "900".to_string(),
                 },
                 AppSettingMutation {
                     key: "__tracker_last_heartbeat_ms".to_string(),
@@ -424,7 +217,7 @@ mod tests {
         .await;
 
         assert!(result.is_err());
-        assert_eq!(load_setting(&pool, "theme_mode").await, None);
+        assert_eq!(load_setting(&pool, "idle_timeout_secs").await, None);
         assert_eq!(
             load_setting(&pool, "__tracker_last_heartbeat_ms").await,
             None

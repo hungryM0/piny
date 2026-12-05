@@ -1,5 +1,5 @@
-use super::{analysis, history, recent, today};
-use crate::{platform::clock::unix_timestamp_millis_i64, Locale};
+use super::{analysis, history, today};
+use crate::platform::clock::unix_timestamp_millis_i64;
 use sqlx::SqlitePool;
 
 pub struct ActivityQueries {
@@ -11,29 +11,20 @@ impl ActivityQueries {
         Self { pool }
     }
 
-    pub async fn load_today_summary(&self, locale: Locale) -> Result<crate::DaySummary, String> {
-        self.load_day_summary_at(unix_timestamp_millis_i64(), locale)
-            .await
+    pub async fn load_today_summary(&self) -> Result<crate::DaySummary, String> {
+        self.load_day_summary_at(unix_timestamp_millis_i64()).await
     }
 
-    pub async fn load_day_summary_at(
-        &self,
-        as_of_ms: i64,
-        locale: Locale,
-    ) -> Result<crate::DaySummary, String> {
-        today::load_day_summary_at(self.pool.clone(), as_of_ms, locale).await
+    pub async fn load_day_summary_at(&self, as_of_ms: i64) -> Result<crate::DaySummary, String> {
+        today::load_day_summary_at(self.pool.clone(), as_of_ms).await
     }
 
     pub async fn icons(&self, keys: Vec<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
         today::icons(self.pool.clone(), keys).await
     }
 
-    pub async fn trends(
-        &self,
-        range: Option<(i64, i64)>,
-        locale: Locale,
-    ) -> Result<crate::Trends, String> {
-        analysis::load(self.pool.clone(), range, locale).await
+    pub async fn trends(&self, range: Option<(i64, i64)>) -> Result<crate::Trends, String> {
+        analysis::load(self.pool.clone(), range).await
     }
 
     pub async fn history(
@@ -41,7 +32,6 @@ impl ActivityQueries {
         day: i64,
         app: Option<String>,
         titles: bool,
-        locale: Locale,
         last_successful_sample_ms: Option<i64>,
     ) -> Result<crate::HistoryDay, String> {
         history::load(
@@ -50,21 +40,6 @@ impl ActivityQueries {
             app,
             titles,
             last_successful_sample_ms,
-            locale,
-        )
-        .await
-    }
-
-    pub async fn recent(
-        &self,
-        locale: Locale,
-        last_successful_sample_ms: Option<i64>,
-    ) -> Result<crate::Recent, String> {
-        recent::load(
-            self.pool.clone(),
-            unix_timestamp_millis_i64(),
-            last_successful_sample_ms,
-            locale,
         )
         .await
     }

@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-pub const CURRENT_BACKUP_VERSION: u32 = 1;
+pub const CURRENT_BACKUP_VERSION: u32 = 2;
 
 #[derive(Clone, Debug)]
 pub struct BackupSession {
@@ -35,41 +35,12 @@ pub struct BackupIconCache {
     pub last_updated: Option<i64>,
 }
 
-#[derive(Clone, Debug)]
-pub struct BackupWebActivitySegment {
-    pub native_session_id: Option<i64>,
-
-    pub browser_client_id: String,
-    pub browser_kind: String,
-    pub browser_exe_name: String,
-    pub domain: String,
-    pub normalized_domain: String,
-    pub url: Option<String>,
-    pub title: Option<String>,
-    pub favicon_url: Option<String>,
-    pub start_time: i64,
-    pub end_time: Option<i64>,
-    pub duration: Option<i64>,
-    pub source: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Clone, Debug)]
-pub struct BackupWebFaviconCache {
-    pub normalized_domain: String,
-    pub favicon_url: String,
-    pub updated_at: i64,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct BackupRecords {
     pub sessions: Vec<BackupSession>,
     pub title_samples: Vec<BackupTitleSample>,
     pub settings: Vec<BackupSetting>,
     pub icon_cache: Vec<BackupIconCache>,
-    pub web_activity_segments: Vec<BackupWebActivitySegment>,
-    pub web_favicon_cache: Vec<BackupWebFaviconCache>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Serialize)]
@@ -81,17 +52,12 @@ pub struct BackupPreview {
     pub schema_version: u32,
     pub app_version: String,
     pub restore_supported: bool,
-    pub restore_message_key: String,
-    pub restore_message_args: Vec<String>,
     pub restore_message: String,
     pub session_count: usize,
+    pub anonymous_count: usize,
     pub title_sample_count: usize,
-    pub import_batch_count: usize,
-    pub import_exact_session_count: usize,
-    pub import_time_bucket_count: usize,
     pub setting_count: usize,
     pub icon_cache_count: usize,
-    pub web_activity_segment_count: usize,
 }
 
 #[derive(Debug)]

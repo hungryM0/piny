@@ -33,9 +33,6 @@ pub struct RecordedAppCatalogRowDto {
     pub raw_exe_name: String,
     pub app_name: String,
     pub last_seen_ms: i64,
-    pub has_native_records: bool,
-    pub has_import_exact_records: bool,
-    pub has_import_bucket_records: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -308,12 +305,6 @@ mod tests {
         }
         let changes: i64 = sqlx::query_scalar("SELECT total_changes()")
             .fetch_one(&pool)
-            .await
-            .unwrap();
-        crate::data::repositories::scheduled_backup::load_config(&pool)
-            .await
-            .unwrap();
-        crate::data::repositories::scheduled_export::load_config(&pool)
             .await
             .unwrap();
         for _ in 0..3 {

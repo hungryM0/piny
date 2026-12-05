@@ -1,6 +1,6 @@
 use crate::domain::activity_read_model::{
-    ceil_to_hour, floor_to_hour, normalize_app_key, resolve_activity_precedence,
-    should_track_activity_fact, ActivityOrigin, OwnedActivityRange, HOUR_MS,
+    ceil_to_hour, floor_to_hour, normalize_app_key, should_track_activity_fact, OwnedActivityRange,
+    HOUR_MS,
 };
 use crate::platform::clock::unix_timestamp_millis_i64 as now_ms;
 use serde::Serialize;
@@ -47,36 +47,20 @@ const PROJECTION_RANGE_SQL: &str =
             effective_duration_ms
      FROM activity_hourly_effective
      WHERE bucket_start_ms >= ? AND bucket_start_ms < ? AND bucket_end_ms > ?
-     ORDER BY bucket_start_ms ASC, app_key ASC, origin ASC, source_id ASC";
+     ORDER BY bucket_start_ms ASC, app_key ASC, source_id ASC";
 const FACT_CANDIDATES_SQL: &str =
-    "SELECT record_id, origin, app_name, exe_name, window_title, start_ms, end_ms, capacity_end_ms,
-            source_id
-     FROM (
-       SELECT id record_id, 'native' origin, app_name, exe_name, window_title, start_time start_ms,
-              COALESCE(end_time, ?) end_ms, NULL capacity_end_ms,
-              'native' source_id, 0 origin_rank
-       FROM sessions
-       WHERE start_time < ? AND (end_time > ? OR (end_time IS NULL AND ? > ?))
-         AND (? = 0 OR end_time IS NOT NULL)
-       UNION ALL
-       SELECT id, 'import_exact', app_name, exe_name, window_title, start_time, end_time, NULL,
-              batch_id, 1
-       FROM import_exact_sessions WHERE start_time < ? AND end_time > ?
-       UNION ALL
-       SELECT id, 'import_bucket', COALESCE(NULLIF(app_name, ''), exe_name), exe_name, '',
-              bucket_start_time, bucket_start_time + duration,
-              bucket_start_time + 3600000, batch_id, 2
-       FROM import_time_buckets
-       WHERE bucket_start_time < ? AND bucket_start_time + 3600000 > ?
-     )
-     ORDER BY start_ms ASC, origin_rank ASC, record_id ASC, end_ms ASC";
+    "SELECT app_name, exe_name, COALESCE(window_title, '') window_title,
+            start_time start_ms, COALESCE(end_time, ?1) end_ms
+     FROM sessions
+     WHERE start_time < ?2 AND (end_time > ?3 OR (end_time IS NULL AND ?1 > ?3))
+       AND (?4 = 0 OR end_time IS NOT NULL)
+     ORDER BY start_ms, id, end_ms";
 
 #[derive(Clone, Debug)]
 struct CandidateValue {
     anonymous: bool,
     app_name: String,
     exe_name: String,
-    source_id: String,
 }
 
 #[derive(Debug)]
@@ -162,10 +146,6 @@ async fn initialize_backfill(pool: &Pool<Sqlite>) -> Result<(), String> {
            SELECT start_time start_ms, end_time end_ms FROM sessions WHERE end_time IS NOT NULL
            UNION ALL
            SELECT start_time, end_time FROM anonymous_activity WHERE end_time IS NOT NULL
-           UNION ALL
-           SELECT start_time, end_time FROM import_exact_sessions
-           UNION ALL
-           SELECT bucket_start_time, bucket_start_time + 3600000 FROM import_time_buckets
          )",
     )
     .fetch_one(&mut *tx)
@@ -401,10 +381,8 @@ async fn replace_projection_range(
     source_revision: i64,
 ) -> Result<(), String> {
     let candidates = load_fact_candidates(tx, start_ms, end_ms, true, now_ms()).await?;
-    let resolved = resolve_activity_precedence(&candidates);
-    let mut rows: BTreeMap<(i64, String, ActivityOrigin, String), HourlyAccumulator> =
-        BTreeMap::new();
-    for range in resolved {
+    let mut rows: BTreeMap<(i64, String), HourlyAccumulator> = BTreeMap::new();
+    for range in candidates {
         let clipped_start = range.start_ms.max(start_ms);
         let clipped_end = range.end_ms.min(end_ms);
         if clipped_end <= clipped_start {
@@ -424,18 +402,14 @@ async fn replace_projection_range(
             let segment_end_ms = clipped_end.min(bucket_end_ms);
             let duration_ms = segment_end_ms - cursor_ms;
             if duration_ms > 0 {
-                let key = (
-                    bucket_start_ms,
-                    app_key.clone(),
-                    range.origin,
-                    range.value.source_id.clone(),
-                );
-                let entry = rows.entry(key).or_insert_with(|| HourlyAccumulator {
-                    raw_exe_name: range.value.exe_name.clone(),
-                    display_app_name: range.value.app_name.trim().to_string(),
-                    duration_ms: 0,
-                    latest_start_ms: cursor_ms,
-                });
+                let entry = rows
+                    .entry((bucket_start_ms, app_key.clone()))
+                    .or_insert_with(|| HourlyAccumulator {
+                        raw_exe_name: range.value.exe_name.clone(),
+                        display_app_name: range.value.app_name.trim().to_string(),
+                        duration_ms: 0,
+                        latest_start_ms: cursor_ms,
+                    });
                 entry.duration_ms += duration_ms;
                 if cursor_ms >= entry.latest_start_ms {
                     entry.raw_exe_name = range.value.exe_name.clone();
@@ -459,23 +433,18 @@ async fn replace_projection_range(
     .await
     .map_err(|error| format!("failed to clear hourly projection range: {error}"))?;
     let timestamp_ms = now_ms();
-    for ((bucket_start_ms, app_key, origin, source_id), row) in rows {
+    for ((bucket_start_ms, app_key), row) in rows {
         // Native facts remain additive when they overlap. Capacity rows preserve that total
         // without fabricating activity in the next hour or retaining every session identity.
         let mut remaining_ms = row.duration_ms;
         let mut capacity_index = 0;
         while remaining_ms > 0 {
             let duration_ms = remaining_ms.min(HOUR_MS);
-            let row_source_id = if origin == ActivityOrigin::Native {
-                format!("native:{capacity_index}")
-            } else {
-                source_id.clone()
-            };
             sqlx::query(
                 "INSERT INTO activity_hourly_effective(
                    bucket_start_ms, bucket_end_ms, app_key, raw_exe_name, display_app_name,
-                   origin, source_id, effective_duration_ms, computed_revision, updated_at_ms
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   source_id, effective_duration_ms, computed_revision, updated_at_ms
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(bucket_start_ms)
             .bind(bucket_start_ms + HOUR_MS)
@@ -488,8 +457,7 @@ async fn replace_projection_range(
                 &row.raw_exe_name
             })
             .bind(&row.display_app_name)
-            .bind(origin.as_str())
-            .bind(row_source_id)
+            .bind(format!("native:{capacity_index}"))
             .bind(duration_ms)
             .bind(source_revision)
             .bind(timestamp_ms)
@@ -695,7 +663,7 @@ pub(crate) async fn load_range_in_tx(
         let candidates =
             load_fact_candidates(tx, interval.start_ms, interval.end_ms, false, sampled_at_ms)
                 .await?;
-        for range in resolve_activity_precedence(&candidates) {
+        for range in candidates {
             let clipped_start = range.start_ms.max(interval.start_ms);
             let clipped_end = range.end_ms.min(interval.end_ms);
             if clipped_end <= clipped_start {
@@ -754,21 +722,11 @@ async fn load_fact_candidates(
     closed_only: bool,
     current_ms: i64,
 ) -> Result<Vec<OwnedActivityRange<CandidateValue>>, String> {
-    // Import buckets allocate the hour's remaining capacity. A partial query must include
-    // native/exact facts elsewhere in that hour before clipping the resolved geometry.
-    let start_ms = floor_to_hour(start_ms);
-    let end_ms = ceil_to_hour(end_ms);
     let rows = sqlx::query(FACT_CANDIDATES_SQL)
         .bind(current_ms)
         .bind(end_ms)
         .bind(start_ms)
-        .bind(current_ms)
-        .bind(start_ms)
         .bind(i64::from(closed_only))
-        .bind(end_ms)
-        .bind(start_ms)
-        .bind(end_ms)
-        .bind(start_ms)
         .fetch_all(&mut **tx)
         .await
         .map_err(|error| format!("failed to load activity facts for projection: {error}"))?;
@@ -780,22 +738,14 @@ async fn load_fact_candidates(
         if !should_track_activity_fact(&exe_name, &app_name, &window_title) {
             continue;
         }
-        let origin = match row.get::<String, _>("origin").as_str() {
-            "native" => ActivityOrigin::Native,
-            "import_exact" => ActivityOrigin::ImportExact,
-            "import_bucket" => ActivityOrigin::ImportBucket,
-            value => return Err(format!("unknown activity fact origin `{value}`")),
-        };
         candidates.push(OwnedActivityRange {
-            origin,
             start_ms: row.get("start_ms"),
             end_ms: row.get("end_ms"),
-            capacity_end_ms: row.get("capacity_end_ms"),
+
             value: CandidateValue {
                 anonymous: false,
                 app_name,
                 exe_name,
-                source_id: row.get("source_id"),
             },
         });
     }
@@ -812,15 +762,13 @@ async fn load_fact_candidates(
     .map_err(|error| format!("failed to read anonymous facts: {error}"))?
     {
         candidates.push(OwnedActivityRange {
-            origin: ActivityOrigin::Native,
             start_ms: row.get("start_time"),
             end_ms: row.get("end_time"),
-            capacity_end_ms: None,
+
             value: CandidateValue {
                 anonymous: true,
                 app_name: String::new(),
                 exe_name: String::new(),
-                source_id: "native".into(),
             },
         });
     }
@@ -875,21 +823,11 @@ mod benchmark;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema::{
-        ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL,
-        IMPORT_DATA_ISOLATION_SCHEMA_SQL, IMPORT_DATA_SCHEMA_SQL,
-    };
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::SqlitePool;
 
     async fn setup_pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
-        pool.execute(crate::data::repositories::anonymous_activity::SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool
@@ -946,32 +884,6 @@ mod tests {
         .unwrap();
         assert_eq!(native_range.get::<i64, _>("start_ms"), -HOUR_MS);
         assert_eq!(native_range.get::<i64, _>("end_ms"), 0);
-
-        sqlx::query(
-            "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-               source_fingerprint, exact_session_count, hour_bucket_count)
-             VALUES ('negative', 1, 'fixture', 'csv', 'negative', 0, 1)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-               bucket_start_time, duration)
-             VALUES ('negative', 'bucket', 'Archive', 'archive.exe', -1, 1)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let bucket_range = sqlx::query(
-            "SELECT start_ms, end_ms FROM activity_summary_dirty_ranges
-             WHERE reason = 'import_bucket_insert'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(bucket_range.get::<i64, _>("start_ms"), -HOUR_MS);
-        assert_eq!(bucket_range.get::<i64, _>("end_ms"), 0);
     }
 
     #[tokio::test]
@@ -1066,129 +978,6 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(remaining, 0);
-    }
-
-    #[tokio::test]
-    async fn rebuild_matches_global_native_exact_and_bucket_precedence() {
-        let pool = setup_pool().await;
-        sqlx::query(
-            "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-               source_fingerprint, exact_session_count, hour_bucket_count)
-             VALUES ('batch', 1, 'fixture', 'csv', 'fixture', 1, 1)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-               start_time, end_time, duration)
-             VALUES ('batch', 'exact', 'Exact App', 'exact.exe', 0, 3600000, 3600000)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-               bucket_start_time, duration)
-             VALUES ('batch', 'bucket', 'Bucket App', 'bucket.exe', 0, 3600000)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration)
-             VALUES ('Native App', 'native.exe', 900000, 1800000, 900000)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let facts = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-        assert_eq!(facts.read_path, "facts");
-        initialize_backfill(&pool).await.unwrap();
-        process_backfill_batch(&pool, 0, 3600000).await.unwrap();
-        finish_backfill(&pool).await.unwrap();
-
-        let total: i64 =
-            sqlx::query_scalar("SELECT SUM(effective_duration_ms) FROM activity_hourly_effective")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(total, 3600000);
-        let native: i64 = sqlx::query_scalar(
-            "SELECT SUM(effective_duration_ms) FROM activity_hourly_effective WHERE origin = 'native'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(native, 900000);
-        let exact: i64 = sqlx::query_scalar(
-            "SELECT SUM(effective_duration_ms) FROM activity_hourly_effective WHERE origin = 'import_exact'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(exact, 2700000);
-        let bucket: Option<i64> = sqlx::query_scalar(
-            "SELECT SUM(effective_duration_ms) FROM activity_hourly_effective WHERE origin = 'import_bucket'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(bucket, None);
-
-        let projected = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-        assert_eq!(projected.read_path, "projection");
-        assert_eq!(projected.fact_row_count, 0);
-        for result in [&facts, &projected] {
-            let mut by_app = BTreeMap::<&str, i64>::new();
-            for record in &result.records {
-                *by_app.entry(&record.exe_name).or_default() += record.end_time - record.start_time;
-            }
-            assert_eq!(
-                by_app,
-                BTreeMap::from([("exact.exe", 2_700_000), ("native.exe", 900_000),])
-            );
-        }
-        assert_eq!(
-            projected
-                .records
-                .iter()
-                .map(|row| row.end_time - row.start_time)
-                .sum::<i64>(),
-            HOUR_MS
-        );
-
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration)
-             VALUES ('Later', 'later.exe', ?, ?, 1000)",
-        )
-        .bind(HOUR_MS * 2)
-        .bind(HOUR_MS * 2 + 1000)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let clean_earlier_range = load_range(&pool, 0, HOUR_MS, &[]).await.unwrap();
-        assert_eq!(clean_earlier_range.read_path, "projection");
-
-        let current_ms = now_ms();
-        let current_hour = floor_to_hour(current_ms);
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration)
-             VALUES ('Active', 'active.exe', ?, NULL, NULL)",
-        )
-        .bind(current_ms - 1000)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let active = load_range(&pool, current_hour, current_hour + HOUR_MS, &[])
-            .await
-            .unwrap();
-        assert!(active.has_active_session);
-        assert_eq!(active.read_path, "facts");
-        assert!(active
-            .records
-            .iter()
-            .any(|row| row.exe_name == "active.exe"));
     }
 
     #[tokio::test]

@@ -3,7 +3,6 @@
 #define STRING_VALUE(x) STRING_VALUE_(x)
 
 1 ICON "icon.ico"
-FONT_LICENSES RCDATA "Font-Licenses.txt"
 
 1 VERSIONINFO
 FILEVERSION MAJOR,MINOR,PATCH,0
@@ -13,7 +12,7 @@ FILETYPE VFT_APP
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "040904B0"
+        BLOCK "080404B0"
         BEGIN
             VALUE "FileDescription", "Patina"
             VALUE "ProductName", "Patina"
@@ -24,6 +23,6 @@ BEGIN
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x0409, 1200
+        VALUE "Translation", 0x0804, 1200
     END
 END

@@ -1,11 +1,10 @@
-use super::{services::ActivityBridges, storage::StorageOperations};
+use super::services::ActivityBridges;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
 pub struct ActivityMaintenance<'runtime> {
     runtime: &'runtime tokio::runtime::Runtime,
     bridges: Arc<ActivityBridges>,
-    storage: StorageOperations,
     tasks: Vec<tokio::task::JoinHandle<Result<(), String>>>,
 }
 
@@ -14,19 +13,14 @@ impl<'runtime> ActivityMaintenance<'runtime> {
         runtime: &'runtime tokio::runtime::Runtime,
         pool: SqlitePool,
         bridges: Arc<ActivityBridges>,
-        storage: StorageOperations,
         preferences: &crate::AppPreferences,
     ) -> Self {
         let _entered = runtime.enter();
-        let tasks = vec![
-            runtime.spawn(crate::data::activity_read_model::maintain(pool)),
-            runtime.spawn(storage.clone().run_jobs()),
-        ];
+        let tasks = vec![runtime.spawn(crate::data::activity_read_model::maintain(pool))];
         bridges.apply(preferences);
         Self {
             runtime,
             bridges,
-            storage,
             tasks,
         }
     }
@@ -36,7 +30,6 @@ impl<'runtime> ActivityMaintenance<'runtime> {
         }
         self.runtime.block_on(async {
             self.bridges.stop();
-            self.storage.stop().await;
             let mut stopped = Ok(());
             for task in self.tasks.drain(..) {
                 task.abort();

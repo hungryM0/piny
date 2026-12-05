@@ -8,7 +8,8 @@ use crate::data::{
     },
 };
 use crate::domain::{
-    activity_read_model::ANONYMOUS_ACTIVITY_KEY, app_management::APP_OVERRIDE_KEY_PREFIX,
+    activity_read_model::{ANONYMOUS_ACTIVITY_KEY, ANONYMOUS_ACTIVITY_NAME},
+    app_management::APP_OVERRIDE_KEY_PREFIX,
 };
 use crate::platform::clock::local_day_range_at;
 use base64::Engine;
@@ -22,11 +23,7 @@ pub(super) fn parse_color(raw: &str) -> Option<u32> {
     u32::from_str_radix(raw.trim_start_matches('#'), 16).ok()
 }
 
-pub async fn load_day_summary_at(
-    pool: SqlitePool,
-    as_of_ms: i64,
-    locale: crate::Locale,
-) -> Result<DaySummary, String> {
+pub async fn load_day_summary_at(pool: SqlitePool, as_of_ms: i64) -> Result<DaySummary, String> {
     let (day_start_ms, day_end_ms) = local_day_range_at(as_of_ms)?;
     let (yesterday_start_ms, _) = local_day_range_at(day_start_ms - 1)?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
@@ -76,7 +73,7 @@ pub async fn load_day_summary_at(
         let (custom_name, color) = mapping.app_appearance(&key);
         let app = apps.entry(key.clone()).or_insert_with(|| AppUsage {
             name: if record.anonymous {
-                crate::text(locale, "common.anonymousActivity")
+                ANONYMOUS_ACTIVITY_NAME.into()
             } else {
                 custom_name
                     .unwrap_or_else(|| {

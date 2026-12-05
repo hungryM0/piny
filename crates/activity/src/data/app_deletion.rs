@@ -16,13 +16,10 @@ fn app_matches(raw: &str, key: &str) -> bool {
 async fn app_impact(tx: &mut Tx<'_>, key: &str) -> Result<Impact, String> {
     let key = resolve_app_override_executable(key).ok_or("empty application identity")?;
     let mut members = BTreeSet::from([key.clone()]);
-    let executables: Vec<String> = sqlx::query_scalar(
-        "SELECT exe_name FROM sessions UNION SELECT exe_name FROM import_exact_sessions
-         UNION SELECT exe_name FROM import_time_buckets",
-    )
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let executables: Vec<String> = sqlx::query_scalar("SELECT exe_name FROM sessions")
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
     members.extend(executables.into_iter().filter(|exe| app_matches(exe, &key)));
     let keys:Vec<String>=sqlx::query_scalar("SELECT exe_name FROM icon_cache UNION SELECT substr(key,length('__app_override::')+1) FROM settings WHERE key GLOB '__app_override::*'").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
     members.extend(keys.into_iter().filter(|exe| app_matches(exe, &key)));
@@ -43,8 +40,6 @@ async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> 
     for query in [
         "DELETE FROM session_title_samples WHERE session_id IN (SELECT id FROM sessions WHERE exe_name IN (SELECT value FROM json_each(?)))",
         "DELETE FROM sessions WHERE exe_name IN (SELECT value FROM json_each(?))",
-        "DELETE FROM import_exact_sessions WHERE exe_name IN (SELECT value FROM json_each(?))",
-        "DELETE FROM import_time_buckets WHERE exe_name IN (SELECT value FROM json_each(?))",
         "DELETE FROM icon_cache WHERE exe_name IN (SELECT value FROM json_each(?))",
      ] {
         sqlx::query(query).bind(&keys).execute(&mut **tx).await?;
@@ -95,9 +90,6 @@ pub async fn run(
         delete_apps(&mut tx, &plan)
             .await
             .map_err(|e| e.to_string())?;
-        super::user_data_maintenance::refresh_import_batch_counts(&mut tx)
-            .await
-            .map_err(|e| e.to_string())?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(plan)
@@ -127,8 +119,8 @@ mod tests {
             INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES ('ROOT.EXE','i',1),('child.exe','i',1);
             INSERT INTO settings(key,value) VALUES ('__app_link::child.exe','root.exe'),('__app_override::root.exe','{}'),('__app_override::child.exe','{}')").await.unwrap();
         let target = Target::App("root.exe".into());
-        pool.execute("INSERT INTO recorded_app_catalog(app_key,raw_exe_name,display_app_name,last_seen_ms,has_native_records,has_import_exact_records,has_import_bucket_records,computed_revision) VALUES ('root.exe','ROOT.EXE','Editor',10,1,0,0,1);
-            INSERT INTO activity_hourly_effective(bucket_start_ms,bucket_end_ms,app_key,raw_exe_name,display_app_name,origin,source_id,effective_duration_ms,computed_revision) VALUES (0,3600000,'root.exe','ROOT.EXE','Editor','native','1',10,1)").await.unwrap();
+        pool.execute("INSERT INTO recorded_app_catalog(app_key,raw_exe_name,display_app_name,last_seen_ms,computed_revision) VALUES ('root.exe','ROOT.EXE','Editor',10,1);
+            INSERT INTO activity_hourly_effective(bucket_start_ms,bucket_end_ms,app_key,raw_exe_name,display_app_name,source_id,effective_duration_ms,computed_revision) VALUES (0,3600000,'root.exe','ROOT.EXE','Editor','1',10,1)").await.unwrap();
         let stale = run(&pool, &target, None).await.unwrap();
         assert_eq!(stale.links.len(), 1);
         pool.execute(

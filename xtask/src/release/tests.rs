@@ -1,7 +1,7 @@
+use super::signing::{Artifact, Config, Manifest};
 use super::*;
 use crate::release::assets::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use patina_updater::{Artifact, Config, Manifest};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -21,23 +21,18 @@ fn pe_bytes(t: Target) -> Vec<u8> {
 }
 #[test]
 fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
-    // v1.10.0 verifies both installers against the public key embedded in its executable.
     let bundled_key = String::from_utf8(STANDARD.decode(Config::bundled().public_key)?)?;
     assert_eq!(
         bundled_key.lines().nth(1),
         Some("RWS8Vnk9uTaDSDCjB6PAuIIr4lCVvUE9uLAT+Dfz/qeYXGtwJzkEsBYZ")
     );
-    let fixture: Manifest = serde_json::from_str(include_str!(
-        "../../../crates/updater/tests/fixtures/feed/manifest.json"
-    ))?;
+    let fixture: Manifest = serde_json::from_str(include_str!("fixtures/manifest.json"))?;
     let ver = version("0.2.0")?;
     let root = tempfile::tempdir()?;
     let input = root.path().join("input");
     let output = root.path().join("dist");
-    let config: Config = serde_json::from_str(include_str!(
-        "../../../crates/updater/tests/fixtures/feed/config.json"
-    ))?;
-    let payload = include_bytes!("../../../crates/updater/tests/fixtures/feed/payload.bin");
+    let config: Config = serde_json::from_str(include_str!("fixtures/config.json"))?;
+    let payload = include_bytes!("fixtures/payload.bin");
     for t in TARGETS {
         let dir = input.join(arch(t));
         fs::create_dir_all(&dir)?;
@@ -112,15 +107,8 @@ fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
     }
     advance(&mirrored, &mirrored)?;
     let current_path = root.path().join(MANIFEST);
-    fs::write(
-        &current_path,
-        include_bytes!("../../../crates/updater/tests/fixtures/tauri-1.10.0.json"),
-    )?;
-    for (version, allowed) in [("1.9.0", false), ("1.10.0", false), ("1.11.0", true)] {
-        let mut next = mirrored.clone();
-        next.version = version.into();
-        assert_eq!(advance_from_file(&next, &current_path).is_ok(), allowed);
-    }
+    write_manifest(&current_path, &mirrored)?;
+    advance_from_file(&mirrored, &current_path)?;
     let mut newer = mirrored.clone();
     newer.version = "0.10.0".into();
     assert!(advance(&mirrored, &newer).is_err());
@@ -200,9 +188,8 @@ fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
 #[test]
 fn release_notes_validate_limits_and_visible_sections() -> Result<()> {
     let v = version("2.0.0")?;
-    let source = "## [2.0.0] - 2026-01-01\nRelease: Stable\nApp note: 中文\nApp note en: English\n### Changed\n- First\n### Internal\n- Hidden\n### Removed\n- Old\n";
+    let source = "## [2.0.0] - 2026-01-01\nRelease: Stable\n### Changed\n- First\n### Internal\n- Hidden\n### Removed\n- Old\n";
     let notes = changelog::parse(source, &v)?;
-    assert_eq!(notes.app(), "zh-CN: 中文\nen-US: English");
     let public = notes.public(&v)?;
     for x in [
         "### 改进",
@@ -215,13 +202,7 @@ fn release_notes_validate_limits_and_visible_sections() -> Result<()> {
         assert!(public.contains(x));
     }
     assert!(!public.contains("Hidden"));
-    assert_eq!(
-        changelog::parse(&source.replace("App note en: English\n", ""), &v)?.app(),
-        "中文"
-    );
-    for x in ["Release: Stable", "App note: 中文"] {
-        assert!(changelog::parse(&source.replace(x, ""), &v).is_err());
-    }
+    assert!(changelog::parse(&source.replace("Release: Stable", ""), &v).is_err());
     assert!(changelog::parse(&source.replace("Release: Stable", "Release: TODO"), &v).is_err());
     let too_many = format!("{source}{}", "- More\n".repeat(6));
     assert!(changelog::parse(&too_many, &v).is_err());

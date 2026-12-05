@@ -156,15 +156,10 @@ impl TrackingRuntimeDataStore {
         raw_end_time: i64,
     ) -> Result<bool, TrackingRuntimeDataError> {
         let pool = self.pool().await?;
-        let has_anonymous =
-            crate::data::repositories::anonymous_activity::is_available(&pool).await?;
         let mut tx = pool.begin().await?;
         let named = sessions::end_active_sessions_tx(&mut tx, raw_end_time).await?;
-        let anonymous = if has_anonymous {
-            crate::data::repositories::anonymous_activity::seal_tx(&mut tx, raw_end_time).await?
-        } else {
-            false
-        };
+        let anonymous =
+            crate::data::repositories::anonymous_activity::seal_tx(&mut tx, raw_end_time).await?;
         tx.commit().await?;
         Ok(named || anonymous)
     }

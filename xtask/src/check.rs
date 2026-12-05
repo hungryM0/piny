@@ -33,7 +33,6 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 fn tools(root: &Path) -> Result<()> {
     desktop_dependencies(root)?;
     super::docs::run(root, false)?;
-    super::i18n::run(root, vec!["check".into()])?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
         root,
@@ -67,7 +66,7 @@ fn tools(root: &Path) -> Result<()> {
 
 fn native(root: &Path) -> Result<()> {
     cargo(root, &["fmt", "--all", "--", "--check"])?;
-    cargo(root, &["test-headless", "--locked"])?;
+    cargo(root, &["test", "--locked", "--workspace"])?;
     cargo(
         root,
         &[
@@ -95,12 +94,7 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
     }
     check_desktop_binaries(&metadata.stdout)?;
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
-        for package in [
-            "patina",
-            "patina-ui",
-            "patina-activity",
-            "patina-windows-integration",
-        ] {
+        for package in ["patina", "patina-activity", "patina-windows-integration"] {
             let output = Command::new(env!("CARGO"))
                 .current_dir(root)
                 .args([
@@ -136,11 +130,7 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
             }
         }
     }
-    for lock in super::audit::LOCKS
-        .iter()
-        .copied()
-        .chain(["vendor/accesskit_windows/Cargo.lock"])
-    {
+    for lock in super::audit::LOCKS {
         let manifest: toml::Value = toml::from_str(&std::fs::read_to_string(root.join(lock))?)?;
         for package in manifest["package"].as_array().ok_or("invalid Cargo.lock")? {
             let name = package["name"].as_str().ok_or("missing package name")?;
@@ -160,13 +150,7 @@ fn forbidden_dependency(package: &str, name: &str) -> bool {
             "patina-activity" | "patina-storage" | "libsqlite3-sys"
         );
     let engine = matches!(name, "wasmi" | "wasmtime" | "wasmer");
-    name.contains("tauri")
-        || match package {
-            "patina-ui" => storage || engine,
-            "patina-activity" => gui,
-            "patina-windows-integration" => gui || storage || engine,
-            _ => false,
-        }
+    name.contains("tauri") || gui || package == "patina-windows-integration" && (storage || engine)
 }
 
 fn check_desktop_binaries(metadata: &[u8]) -> Result<()> {
@@ -214,8 +198,8 @@ mod tests {
             {"name":"patina","manifest_path":"/repo/apps/patina/Cargo.toml","targets":[
                 {"name":"patina","kind":["lib"]}, {"name":"patina","kind":["bin"]},
                 {"name":"windows-resource-sample","kind":["example"]}]},
-            {"name":"patina-ui","manifest_path":"/repo/apps/patina-ui/Cargo.toml","targets":[
-                {"name":"patina_ui","kind":["lib"]}]},
+            {"name":"helper","manifest_path":"/repo/apps/helper/Cargo.toml","targets":[
+                {"name":"helper","kind":["lib"]}]},
             {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","targets":[
                 {"name":"xtask","kind":["bin"]}]}
         ]});
@@ -226,11 +210,9 @@ mod tests {
 
     #[test]
     fn role_libraries_keep_their_dependency_boundaries() {
-        assert!(!forbidden_dependency("patina", "gpui-kit"));
-        assert!(!forbidden_dependency("patina-ui", "gpui-kit"));
+        assert!(forbidden_dependency("patina", "gpui-kit"));
         assert!(!forbidden_dependency("patina-activity", "sqlx-core"));
         for name in ["sqlx-core", "patina-activity", "wasmtime"] {
-            assert!(forbidden_dependency("patina-ui", name));
             assert!(forbidden_dependency("patina-windows-integration", name));
         }
         for name in ["patina-ui", "gpui-kit"] {

@@ -1,8 +1,5 @@
 use sqlx::{Pool, Row, Sqlite};
 
-#[cfg(test)]
-pub use patina_storage::schema::ANONYMOUS_ACTIVITY_SCHEMA_SQL as SCHEMA_SQL;
-
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnonymousActivityRecord {
@@ -10,7 +7,6 @@ pub struct AnonymousActivityRecord {
     pub start_time: i64,
     pub end_time: Option<i64>,
     pub observed_until: i64,
-    pub is_web: bool,
 }
 
 pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64) -> Result<bool, sqlx::Error> {
@@ -32,9 +28,12 @@ pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64) -> Result<bool, sqlx::Err
         tx.commit().await?;
         return Ok(false);
     }
-    sqlx::query("INSERT INTO anonymous_activity (id, start_time, observed_until, is_web) VALUES (?, ?, ?, 0)")
-        .bind(uuid::Uuid::new_v4().to_string()).bind(now_ms).bind(now_ms)
-        .execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO anonymous_activity (id, start_time, observed_until) VALUES (?, ?, ?)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(now_ms)
+        .bind(now_ms)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -71,11 +70,6 @@ pub async fn seal_interrupted(pool: &Pool<Sqlite>, cutoff_ms: i64) -> Result<boo
     Ok(result.rows_affected() != 0)
 }
 
-pub async fn is_available(pool: &Pool<Sqlite>) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'anonymous_activity')")
-        .fetch_one(pool).await
-}
-
 pub async fn read_range(
     pool: &Pool<Sqlite>,
     start_ms: i64,
@@ -87,8 +81,7 @@ pub async fn read_range(
     Ok(rows)
 }
 
-const RANGE_SQL: &str =
-    "SELECT id, start_time, end_time, observed_until, is_web FROM anonymous_activity
+const RANGE_SQL: &str = "SELECT id, start_time, end_time, observed_until FROM anonymous_activity
          WHERE start_time < ? AND COALESCE(end_time, observed_until) > ?
            AND COALESCE(end_time, observed_until) > start_time
          ORDER BY start_time, id";
@@ -110,7 +103,6 @@ pub async fn read_range_tx(
             start_time: row.get("start_time"),
             end_time: row.get("end_time"),
             observed_until: row.get("observed_until"),
-            is_web: row.get("is_web"),
         })
         .collect())
 }
@@ -122,14 +114,13 @@ pub async fn merge_for_restore(
     for row in rows {
         // UUID is independent of identity. Existing records win when the same snapshot is merged again.
         sqlx::query(
-            "INSERT INTO anonymous_activity(id, start_time, end_time, observed_until, is_web)
-            VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+            "INSERT INTO anonymous_activity(id, start_time, end_time, observed_until)
+            VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
         )
         .bind(&row.id)
         .bind(row.start_time)
         .bind(row.end_time.unwrap_or(row.observed_until))
         .bind(row.observed_until)
-        .bind(row.is_web)
         .execute(&mut **tx)
         .await?;
     }
@@ -143,25 +134,9 @@ mod tests {
 
     async fn setup() -> Pool<Sqlite> {
         let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
-        pool.execute(crate::data::schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
-        pool.execute(crate::data::schema::IMPORT_DATA_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_READ_MODELS_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(SCHEMA_SQL).await.unwrap();
         pool
     }
 

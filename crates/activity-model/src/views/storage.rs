@@ -1,5 +1,4 @@
-use super::{dav, imports};
-use crate::{backup, backup_schedule, export_schedule};
+use crate::backup;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -46,54 +45,14 @@ pub struct ExportDataRequest {
 #[derive(Clone, Serialize, Deserialize)]
 pub enum StorageRequest {
     ExportPreferences(Option<ExportPreferences>),
-    ResumeAfterUpdate(Option<String>),
     Info,
     Export(ExportDataRequest),
-    Convert(String),
-    PreviewCsv(String),
-    Import {
-        path: String,
-        fingerprint: String,
-    },
-    Batches,
-    DeleteBatch(String),
     Backup(PathBuf),
     PreviewRestore(String),
-    Restore {
-        hash: String,
-        replace: bool,
-    },
+    Restore { hash: String, replace: bool },
     Cleanup(u16),
     Move(Option<PathBuf>),
     PreviewMove(Option<PathBuf>),
-    DavInfo,
-    DavReveal(usize),
-    DavSave {
-        url: String,
-        username: String,
-        directory: String,
-        password: Option<String>,
-    },
-    DavClear,
-    DavTest {
-        url: String,
-        username: String,
-        directory: String,
-        password: Option<String>,
-    },
-    DavUpload {
-        file: String,
-        url: String,
-        username: String,
-        directory: String,
-    },
-    DavList,
-    DavDownload(String),
-    Schedule {
-        backup: bool,
-    },
-    SaveBackupSchedule(backup_schedule::ScheduledBackupConfigInput),
-    SaveExportSchedule(export_schedule::ScheduledExportConfigInput),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -106,13 +65,6 @@ pub struct ExportPreferences {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DavAccount {
-    pub url: String,
-    pub username: String,
-    pub remote_dir: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StorageInfo {
     pub install: PathBuf,
     pub install_bytes: u64,
@@ -121,7 +73,6 @@ pub struct StorageInfo {
     pub bytes: u64,
     pub pending: Option<PathBuf>,
     pub move_error: Option<String>,
-    pub dav: Option<DavAccount>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MovePreview {
@@ -139,20 +90,9 @@ pub struct RestorePreview {
 pub enum StorageReply {
     Done,
     ExportPreferences(Option<ExportPreferences>),
-    Text(Option<String>),
     Info(StorageInfo),
     Move(MovePreview),
     ExportCount(u64),
-    Converted(imports::DestructureReportDto),
-    Csv(imports::ImportPreviewDto),
-    Imported(imports::ImportCommitReportDto),
-    Batches(Vec<imports::ImportBatchDto>),
-    Deleted(imports::ImportDeleteReportDto),
     Backup(backup::BackupPreview),
     Restore(RestorePreview),
-    DavConfig(dav::ConfigSnapshot),
-    DavUpload(dav::RemoteBackupUploadResult),
-    DavList(Vec<dav::RemoteBackupEntry>),
-    BackupSchedule(Box<backup_schedule::ScheduledBackupSnapshot>),
-    ExportSchedule(Box<export_schedule::ScheduledExportSnapshot>),
 }

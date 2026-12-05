@@ -23,12 +23,8 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
     sqlx::raw_sql(
         "INSERT INTO sessions (id, app_name, exe_name, window_title, start_time, end_time, duration)
          VALUES (7, '  =1+1', 'APP.EXE', '  ', 1704100060000, 1704100120000, 60000);
-         INSERT INTO web_activity_segments (id, browser_client_id, browser_kind, browser_exe_name,
-             domain, normalized_domain, title, start_time, end_time, duration, created_at, updated_at)
-         VALUES (9, 'test', 'chrome', 'chrome.exe', 'site.example', 'site.example',
-             'A|B', 1704100000000, 1704100012345, 12345, 1704100000000, 1704100012345);
-         INSERT INTO anonymous_activity (id, start_time, end_time, observed_until, is_web)
-         VALUES ('anon', 1704100200000, 1704100230000, 1704100230000, 1);",
+         INSERT INTO anonymous_activity (id, start_time, end_time, observed_until)
+         VALUES ('anon', 1704100200000, 1704100230000, 1704100230000);",
     )
     .execute(&pool)
     .await?;
@@ -82,6 +78,7 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
     );
 
     let markdown = fs::read_to_string(root.path().join("markdown"))?;
+    assert!(markdown.starts_with("# Patina 活动记录\n"));
     let rows: Vec<_> = markdown
         .lines()
         .filter(|line| line.starts_with("| session |") || line.starts_with("| anonymous |"))
@@ -149,60 +146,6 @@ async fn exports_preserve_source_values_and_format_specific_cells() -> Result<()
 }
 
 #[test]
-fn restore_tauri_1_10_snapshot_to_a_fresh_profile() -> Result<(), Error> {
-    let root = tempfile::tempdir()?;
-    let archive = root.path().join("backup.zip");
-    let snapshot = include_bytes!("../../../test-support/fixtures/patina-1.10.0.zip");
-    fs::write(&archive, snapshot)?;
-    let profile = root.path().join("Patina");
-    fs::create_dir(&profile)?;
-    let db = profile.join("patina.db");
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(async {
-        let pool = patina_activity::open_database(&db).await?;
-        let storage = patina_activity::StorageOperations::new(
-            &profile,
-            &db,
-            pool.clone(),
-            patina_activity::RecordingSignals::new(|| {}),
-            rt.handle().clone(),
-        );
-        let preview = response!(
-            storage
-                .request(R::PreviewRestore(archive.to_string_lossy().into()))
-                .await?,
-            Restore
-        )
-        .preview;
-        assert_eq!(preview.app_version, "1.10.0");
-        assert!(preview.restore_supported);
-        assert_eq!(preview.session_count, 1);
-        storage
-            .request(R::Restore {
-                hash: preview.hash,
-                replace: true,
-            })
-            .await?;
-        let duration: i64 = sqlx::query_scalar(
-            "SELECT duration FROM sessions WHERE exe_name='fixture-released.exe'",
-        )
-        .fetch_one(&pool)
-        .await?;
-        let setting: String =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key='test_published_handoff'")
-                .fetch_one(&pool)
-                .await?;
-        assert_eq!(duration, 60_000);
-        assert_eq!(setting, "v1.10.0");
-        assert_eq!(fs::read(archive)?, snapshot.as_slice());
-        pool.close().await;
-        Ok(())
-    })
-}
-
-#[test]
 fn storage_round_trip_and_migration() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let profile = root.path().join("profile");
@@ -233,75 +176,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         ))?,
         preferences
     );
-    request(R::ResumeAfterUpdate(Some("About".into())))?;
-    assert_eq!(
-        response!(request(R::ResumeAfterUpdate(None))?, Text).as_deref(),
-        Some("About")
-    );
-    assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
-    assert!(request(R::ResumeAfterUpdate(Some("unexpected".into()))).is_err());
-    use patina_activity_model::views::preferences::{MainNavigation, MainSection};
-    let navigation = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
-    let history = MainNavigation {
-        section: MainSection::History,
-        data_detailed: true,
-        sidebar_labels: true,
-    };
-    rt.block_on(navigation.save_main_navigation(history))?;
-    assert_eq!(rt.block_on(navigation.main_navigation())?, history);
-    request(R::ResumeAfterUpdate(Some("About".into())))?;
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?,
-        MainNavigation {
-            section: MainSection::About,
-            ..history
-        }
-    );
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?.section,
-        MainSection::About
-    );
-    assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
-    rt.block_on(
-        sqlx::query("INSERT INTO settings(key,value) VALUES('__update_resume_page','Tools')")
-            .execute(&pool),
-    )?;
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?,
-        MainNavigation {
-            section: MainSection::Today,
-            ..history
-        }
-    );
-    rt.block_on(
-        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_sidebar_labels')")
-            .execute(&pool),
-    )?;
-    assert_eq!(
-        rt.block_on(navigation.main_navigation())?,
-        MainNavigation {
-            section: MainSection::Today,
-            data_detailed: true,
-            ..Default::default()
-        }
-    );
     assert!(response!(request(R::Info)?, Info).install.is_absolute());
-    let csv = root.path().join("input.csv");
-    fs::write(
-        &csv,
-        "record_type,start_time,end_time,duration_ms,exe_name,app_name,title,category\nexact_session,2024-01-01T05:00:00Z,2024-01-01T05:01:00Z,60000,fixture.exe,Fixture,Sample,\n",
-    )?;
-    let file = csv.to_str().unwrap().to_owned();
-    let preview = response!(request(R::PreviewCsv(file.clone()))?, Csv);
-    assert_eq!(preview.valid_records, 1);
-    let import = || R::Import {
-        path: file.clone(),
-        fingerprint: preview.file_fingerprint.clone(),
-    };
-    let imported = response!(request(import())?, Imported);
-    assert_eq!(imported.imported_records, 1);
-    assert_eq!(response!(request(import())?, Imported).duplicate_records, 1);
-    let id = imported.batch_id.unwrap();
     for format in ["csv", "markdown", "parquet", "sqlite"] {
         let path = root.path().join(format!("history.{format}"));
         assert!(
@@ -321,7 +196,12 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     assert!(request(R::Backup(db.clone())).is_err());
     let archive = root.path().join("snapshot.zip");
     request(R::Backup(archive.clone()))?;
-    request(R::DeleteBatch(id.clone()))?;
+    let count = || {
+        rt.block_on(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions").fetch_one(&pool))
+    };
+    assert_eq!(count()?, 2);
+    rt.block_on(sqlx::query("DELETE FROM sessions WHERE exe_name='writer.exe'").execute(&pool))?;
+    assert_eq!(count()?, 1);
     let preview = response!(
         request(R::PreviewRestore(archive.to_string_lossy().into()))?,
         Restore
@@ -337,9 +217,8 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         hash: preview.preview.hash,
         replace: false,
     })?;
-    assert!(response!(request(R::Batches)?, Batches)
-        .iter()
-        .any(|b| b.source_name == "input.csv"));
+    assert_eq!(count()?, 2);
+    rt.block_on(sqlx::query("DELETE FROM sessions").execute(&pool))?;
     let preview = response!(
         request(R::PreviewRestore(archive.to_string_lossy().into()))?,
         Restore
@@ -348,51 +227,12 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         hash: preview.preview.hash,
         replace: true,
     })?;
-    assert!(response!(request(R::Batches)?, Batches)
-        .iter()
-        .any(|b| b.id == id));
+    assert_eq!(count()?, 2);
+    rt.block_on(
+        sqlx::query("UPDATE sessions SET start_time=0 WHERE exe_name='writer.exe'").execute(&pool),
+    )?;
     request(R::Cleanup(180))?;
-    assert!(!response!(request(R::Batches)?, Batches)
-        .iter()
-        .any(|b| b.id == id));
-    let out = root.path().join("automatic");
-    fs::create_dir(&out)?;
-    for backup in [false, true] {
-        let mut input =
-            json!({"enabled":true,"cadence":"weekly","weekday":2,"localTimeMinutes":1260});
-        if backup {
-            input["target"] = json!({"kind":"local","targetDir":out});
-        } else {
-            input["format"] = json!("csv");
-            input["targetDir"] = json!(out);
-            input["selectedFields"] = json!(["app_name", "start_time"]);
-        }
-        if backup {
-            let saved = response!(
-                request(R::SaveBackupSchedule(serde_json::from_value(input)?))?,
-                BackupSchedule
-            );
-            assert!(saved.config.enabled);
-            assert_eq!(
-                response!(request(R::Schedule { backup })?, BackupSchedule)
-                    .config
-                    .weekday,
-                Some(2)
-            );
-        } else {
-            let saved = response!(
-                request(R::SaveExportSchedule(serde_json::from_value(input)?))?,
-                ExportSchedule
-            );
-            assert!(saved.config.enabled);
-            assert_eq!(
-                response!(request(R::Schedule { backup })?, ExportSchedule)
-                    .config
-                    .weekday,
-                Some(2)
-            );
-        }
-    }
+    assert_eq!(count()?, 1);
     let next = root.path().join("moved");
     fs::create_dir(&next)?;
     let target = next.join("Patina");
@@ -440,8 +280,6 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         patina_activity::RecordingSignals::new(|| {}),
         rt.handle().clone(),
     );
-    let settings = rt.block_on(moved_storage.request(R::Schedule { backup: true }))?;
-    assert_eq!(response!(settings, BackupSchedule).config.weekday, Some(2));
     rt.block_on(moved_storage.request(R::Move(None)))?;
     rt.block_on(moved_pool.close());
     drop(moved_storage);
@@ -467,160 +305,4 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     );
     assert_eq!(fs::read(next.join("backups/sample.zip"))?, b"saved-backup");
     Ok(())
-}
-
-#[test]
-#[ignore = "Windows Credential Manager and loopback WebDAV fixture"]
-fn storage_webdav_round_trip() -> Result<(), Error> {
-    use std::{
-        collections::HashMap,
-        io::{BufRead, BufReader, Read, Write},
-        net::TcpListener,
-        sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc,
-        },
-        time::Duration,
-    };
-    let root = tempfile::tempdir()?;
-    let profile = root.path().join("profile");
-    fs::create_dir(&profile)?;
-    let db = profile.join("patina.db");
-    seed(&db)?;
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let address = listener.local_addr()?;
-    listener.set_nonblocking(true)?;
-    let done = Arc::new(AtomicBool::new(false));
-    let stop = done.clone();
-    let server = std::thread::spawn(move || -> std::io::Result<()> {
-        let mut objects = HashMap::<String, Vec<u8>>::new();
-        while !stop.load(Ordering::Acquire) {
-            let (stream, _) = match listener.accept() {
-                Ok(pair) => pair,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            stream.set_nonblocking(false)?;
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            reader.read_line(&mut line)?;
-            let mut parts = line.split_whitespace();
-            let method = parts.next().unwrap_or("").to_owned();
-            let path = parts.next().unwrap_or("").to_owned();
-            let mut length = 0;
-            let mut credential = false;
-            let mut create_only = false;
-            loop {
-                line.clear();
-                if reader.read_line(&mut line)? == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    if k.eq_ignore_ascii_case("content-length") {
-                        length = v.trim().parse().unwrap();
-                    }
-                    if k.eq_ignore_ascii_case("authorization") {
-                        credential = v.trim() == "Basic Zml4dHVyZTpmaXh0dXJlLXNlY3JldA==";
-                    }
-                    if k.eq_ignore_ascii_case("if-none-match") {
-                        create_only = v.trim() == "*";
-                    }
-                }
-            }
-            let mut data = vec![0; length];
-            reader.read_exact(&mut data)?;
-            let (code, response) = if !credential {
-                ("401 Unauthorized", vec![])
-            } else {
-                match method.as_str() {
-                    "PROPFIND" => {
-                        let xml = format!(
-                            r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#
-                        );
-                        ("207 Multi-Status", xml.into_bytes())
-                    }
-                    "PUT" if create_only && objects.contains_key(&path) => {
-                        ("412 Precondition Failed", vec![])
-                    }
-                    "PUT" => {
-                        objects.insert(path, data);
-                        ("201 Created", vec![])
-                    }
-                    "GET" => match objects.get(&path) {
-                        Some(value) => ("200 OK", value.clone()),
-                        None => ("404 Not Found", vec![]),
-                    },
-                    _ => ("405 Method Not Allowed", vec![]),
-                }
-            };
-            let mut stream = reader.into_inner();
-            write!(
-                stream,
-                "HTTP/1.1 {code}\r\nContent-Length: {}\r\nETag: \"fixture\"\r\nConnection: close\r\n\r\n",
-                response.len()
-            )?;
-            stream.write_all(&response)?;
-        }
-        Ok(())
-    });
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let pool = rt.block_on(patina_activity::open_database(&db))?;
-    let storage = patina_activity::StorageOperations::new(
-        &profile,
-        &db,
-        pool.clone(),
-        patina_activity::RecordingSignals::new(|| {}),
-        rt.handle().clone(),
-    );
-    let request = |r| rt.block_on(storage.request(r));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), Error> {
-        request(R::DavSave {
-            url: format!("http://{address}"),
-            username: "fixture".into(),
-            directory: "/backup".into(),
-            password: Some("fixture-secret".into()),
-        })?;
-        request(R::DavTest {
-            url: format!("http://{address}"),
-            username: "fixture".into(),
-            directory: "/backup".into(),
-            password: None,
-        })?;
-        let upload = |directory: &str| R::DavUpload {
-            file: "Fixture snapshot.zip".into(),
-            url: format!("http://{address}"),
-            username: "fixture".into(),
-            directory: directory.into(),
-        };
-        assert!(matches!(
-            request(upload("/different")),
-            Err(patina_activity::ActivityError::Conflict(_))
-        ));
-        let uploaded = response!(request(upload("/backup"))?, DavUpload);
-        assert!(matches!(
-            request(upload("/backup")),
-            Err(patina_activity::ActivityError::Conflict(_))
-        ));
-        assert!(uploaded.index_updated, "{:?}", uploaded.index_message);
-        let list = response!(request(R::DavList)?, DavList);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].file_name, "Fixture snapshot.zip");
-        let preview = response!(request(R::DavDownload(list[0].id.clone()))?, Restore);
-        assert!(preview.preview.restore_supported);
-        Ok(())
-    }));
-    let cleared = request(R::DavClear);
-    done.store(true, Ordering::Release);
-    server.join().unwrap()?;
-    cleared?;
-    match result {
-        Ok(result) => result,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
 }

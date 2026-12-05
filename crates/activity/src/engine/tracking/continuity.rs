@@ -122,12 +122,11 @@ mod tests {
         load_pending_continuity, resolve_next_pending_continuity,
         resolve_next_session_continuity_group_start_time,
     };
-    use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use crate::domain::tracking::{SustainedParticipationKind, TrackingStatusSnapshot};
     use crate::engine::tracking::{active_session, transition};
     use crate::platform::windows::foreground as tracker;
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::SqlitePool;
 
     fn make_window(overrides: &[(&str, &str)]) -> tracker::WindowInfo {
         let mut window = tracker::WindowInfo {
@@ -163,7 +162,7 @@ mod tests {
 
     async fn setup_test_db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool

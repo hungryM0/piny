@@ -334,7 +334,6 @@ pub async fn handle_power_lifecycle_event<H: TrackingHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use serde_json::json;
     use sqlx::{Executor, SqlitePool};
@@ -373,7 +372,7 @@ mod tests {
 
     async fn setup_test_db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool
@@ -659,50 +658,6 @@ mod tests {
         );
         assert_eq!(window_payload["is_afk"], false);
         assert_eq!(window_payload["idle_time_ms"], 0);
-    }
-
-    #[tokio::test]
-    async fn migration_dedupes_multiple_active_sessions() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(
-            "CREATE TABLE sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                app_name TEXT NOT NULL,
-                exe_name TEXT NOT NULL,
-                window_title TEXT,
-                start_time INTEGER NOT NULL,
-                end_time INTEGER,
-                duration INTEGER,
-                continuity_group_start_time INTEGER
-            )",
-        )
-        .await
-        .unwrap();
-        pool.execute(
-            "INSERT INTO sessions (app_name, exe_name, window_title, start_time)
-             VALUES ('QQ', 'QQ.exe', 'Chat A', 1000),
-                    ('QQ', 'QQ.exe', 'Chat B', 2000)",
-        )
-        .await
-        .unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-
-        let active_count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE end_time IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-
-        let sealed_duration: i64 =
-            sqlx::query_scalar("SELECT duration FROM sessions WHERE start_time = 1000")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-
-        assert_eq!(active_count, 1);
-        assert_eq!(sealed_duration, 0);
     }
 
     #[tokio::test]

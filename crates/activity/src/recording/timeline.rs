@@ -1,8 +1,8 @@
 use crate::data::repositories::sessions::read::HistorySessionRow;
 use crate::domain::{
     activity_read_model::{
-        resolve_activity_precedence, should_track_activity_fact, ActivityOrigin,
-        OwnedActivityRange, ANONYMOUS_ACTIVITY_KEY,
+        should_track_activity_fact, OwnedActivityRange, ANONYMOUS_ACTIVITY_KEY,
+        ANONYMOUS_ACTIVITY_NAME,
     },
     app_management::AppSettingsSnapshot,
 };
@@ -29,17 +29,11 @@ pub(super) struct TimelineApp {
 }
 
 impl TimelineApp {
-    pub fn resolve(
-        mapping: &AppSettingsSnapshot,
-        exe: &str,
-        name: &str,
-        locale: crate::Locale,
-    ) -> Option<Self> {
+    pub fn resolve(mapping: &AppSettingsSnapshot, exe: &str, name: &str) -> Option<Self> {
         if exe == ANONYMOUS_ACTIVITY_KEY {
-            let name = crate::text(locale, "common.anonymousActivity");
             return Some(Self {
                 key: exe.into(),
-                name,
+                name: ANONYMOUS_ACTIVITY_NAME.into(),
                 fallback_color: 0x8f98a8,
                 custom_color: None,
             });
@@ -75,7 +69,7 @@ pub(super) fn session_spans(
     cutoff: i64,
     live: i64,
 ) -> Vec<OwnedActivityRange<usize>> {
-    let facts = sessions
+    let mut spans = sessions
         .iter()
         .enumerate()
         .filter(|(_, r)| r.end_time.unwrap_or(live) > start && r.start_time < cutoff)
@@ -84,18 +78,12 @@ pub(super) fn session_spans(
                 || should_track_activity_fact(&r.exe_name, &r.app_name, &r.window_title)
         })
         .map(|(i, r)| OwnedActivityRange {
-            origin: if r.origin == "native" {
-                ActivityOrigin::Native
-            } else {
-                ActivityOrigin::ImportExact
-            },
             start_ms: r.start_time.max(start),
             end_ms: r.end_time.unwrap_or(live).min(cutoff),
-            capacity_end_ms: None,
             value: i,
         })
+        .filter(|range| range.end_ms > range.start_ms)
         .collect::<Vec<_>>();
-    let mut spans = resolve_activity_precedence(&facts);
     spans.sort_by_key(|s| s.start_ms);
     spans
 }

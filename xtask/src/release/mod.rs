@@ -3,10 +3,11 @@ mod changelog;
 mod delivery;
 mod gate;
 mod package;
+mod signing;
 mod version;
 
-use patina_updater::Target;
 use semver::Version;
+use signing::Target;
 use std::{env, error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -106,15 +107,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             if *tag != format!("v{ver}") {
                 return Err("Release version differs from tag".into());
             }
-            let config = patina_updater::Config::bundled();
-            let notes = changelog::read(root, &ver)?.app();
+            let config = signing::Config::bundled();
             let inputs =
                 assets::read_build_installers(root.join(input).as_path(), &ver, repo, &config)?;
             let output = root.join(output);
             if *operation == "prepare" {
-                assets::prepare(&output, &ver, &notes, &config, &inputs)?;
+                assets::prepare(&output, &ver, "", &config, &inputs)?;
             } else {
-                assets::verify_assets(&output, &ver, &notes, &config, &inputs)?;
+                assets::verify_assets(&output, &ver, "", &config, &inputs)?;
             }
         }
         ["mirror", file, repo, base, destination] => {

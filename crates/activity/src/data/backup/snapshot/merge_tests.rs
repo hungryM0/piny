@@ -1,97 +1,33 @@
 use super::*;
-use crate::data::backup::RestoreStrategy;
 use crate::data::repositories::anonymous_activity;
 use futures_util::FutureExt;
 use sqlx::Executor;
 use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
-async fn snapshot_restore_tolerates_retired_background_preferences() {
-    use crate::data::repositories::app_settings::load_desktop_behavior_settings;
-    use crate::domain::settings::{StartupSource, StartupUiStrategy};
-    let dir = tests::SnapshotTestDirectory::new("snapshot-retired-background");
-    let mut pools = Vec::new();
-    let mut prepared_sources = Vec::new();
-    let outcome = AssertUnwindSafe(async {
-        let source_path = dir.0.join("source.db");
-        let source = crate::data::sqlite_pool::open_single_connection_sqlite_pool(&source_path, true).await.unwrap();
-        pools.push(source.clone());
-        crate::data::sqlite_pool::prepare_pool_schema(&source, &source_path).await.unwrap();
-        source.execute("INSERT INTO settings(key,value) VALUES('language','en-US'),('background_optimization','0'); INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration) VALUES('Source','source.exe',1000,2000,1000);").await.unwrap();
-        let archive = dir.0.join("source.zip");
-        for source_value in ["0", "1"] {
-            sqlx::query("UPDATE settings SET value=? WHERE key='background_optimization'").bind(source_value).execute(&source).await.unwrap();
-            write_snapshot_archive(&source, &archive, "test").await.unwrap();
-            for strategy in [RestoreStrategy::Replace, RestoreStrategy::Merge] {
-                prepared_sources.push(prepare_snapshot_backup(&archive, strategy).await.unwrap());
-                let prepared_path = &prepared_sources.last().unwrap().db_path;
-                let restored = open_snapshot_pool(prepared_path, false).await.unwrap();
-                pools.push(restored.clone());
-                assert_eq!(load_desktop_behavior_settings(&restored).await.unwrap().startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
-                assert_eq!(count_table(&restored,"sessions").await.unwrap(),1);
-                if strategy == RestoreStrategy::Merge {
-                    for target_value in [None, Some("0"), Some("1")] {
-                        let target_path = dir.0.join(format!("target-{source_value}-{}.db", target_value.unwrap_or("missing")));
-                        let target = crate::data::sqlite_pool::open_single_connection_sqlite_pool(&target_path, true).await.unwrap();
-                        pools.push(target.clone());
-                        crate::data::sqlite_pool::prepare_pool_schema(&target, &target_path).await.unwrap();
-                        target.execute("INSERT INTO settings(key,value) VALUES('language','zh-CN')").await.unwrap();
-                        if let Some(value) = target_value {
-                            sqlx::query("INSERT INTO settings(key,value) VALUES('background_optimization',?)").bind(value).execute(&target).await.unwrap();
-                        }
-                        for _ in 0..2 {
-                            let candidate = open_snapshot_pool(prepared_path, false).await.unwrap();
-                            pools.push(candidate.clone());
-                            restore::merge_snapshot_backup(candidate,&target).await.unwrap();
-                            assert_eq!(load_desktop_behavior_settings(&target).await.unwrap().startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
-                            let values: Vec<(String,String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key IN ('language','background_optimization') ORDER BY key").fetch_all(&target).await.unwrap();
-                            assert_eq!(values,vec![("background_optimization".into(),target_value.unwrap_or(source_value).into()),("language".into(),"zh-CN".into())]);
-                            assert_eq!(count_table(&target,"sessions").await.unwrap(),1);
-                        }
-                    }
-                }
-            }
-        }
-    }).catch_unwind().await;
-    for pool in pools {
-        pool.close().await;
-    }
-    drop(prepared_sources);
-    if let Err(panic) = outcome {
-        std::panic::resume_unwind(panic);
-    }
-}
-
-#[tokio::test]
 async fn snapshot_preparation_seals_open_activity_using_source_evidence() {
-    for strategy in [RestoreStrategy::Replace, RestoreStrategy::Merge] {
-        let source = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let target = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let outcome = AssertUnwindSafe(async {
-            for migration in schema::tracker_migrations() {
-                source.execute(migration.sql).await.unwrap();
-                target.execute(migration.sql).await.unwrap();
-            }
-            source.execute("INSERT INTO sessions(id,app_name,exe_name,start_time) VALUES(1,'Edge','msedge.exe',1000);
-                INSERT INTO session_title_samples(session_id,title,start_time) VALUES(1,'Page',1000);
-                INSERT INTO settings(key,value) VALUES('__tracker_last_successful_sample_ms','8000');
-                INSERT INTO web_activity_segments(id,browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,created_at,updated_at) VALUES(1,'client','edge','msedge.exe','example.com','example.com',2000,2000,9000);
-                INSERT INTO web_activity_native_sessions(segment_id,session_id) VALUES(1,1);").await.unwrap();
-            target.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(1,'Target','target.exe',0,100,100);
-                INSERT INTO settings(key,value) VALUES('__tracker_last_successful_sample_ms','900000');").await.unwrap();
-            restore::prepare_snapshot_restore(&source,10000,strategy).await.unwrap();
-            let native: (i64,i64) = sqlx::query_as("SELECT end_time,duration FROM sessions").fetch_one(&source).await.unwrap();
-            assert_eq!(native,(8000,7000));
-            restore::merge_snapshot_backup(source.clone(),&target).await.unwrap();
-            let child: (i64,i64,i64) = sqlx::query_as("SELECT s.end_time,w.end_time,t.end_time FROM sessions s JOIN web_activity_native_sessions r ON r.session_id=s.id JOIN web_activity_segments w ON w.id=r.segment_id JOIN session_title_samples t ON t.session_id=s.id WHERE s.exe_name='msedge.exe'").fetch_one(&target).await.unwrap();
-            assert_eq!(child,(8000,8000,8000));
-        }).catch_unwind().await;
-        source.close().await;
-        target.close().await;
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-    }
+    let path = std::path::Path::new(":memory:");
+    let source = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::data::sqlite_pool::prepare_pool_schema(&source, path)
+        .await
+        .unwrap();
+    source.execute("INSERT INTO sessions(id,app_name,exe_name,start_time) VALUES(1,'Editor','editor.exe',1000);
+        INSERT INTO session_title_samples(session_id,title,start_time) VALUES(1,'Page',1000);
+        INSERT INTO settings(key,value) VALUES('__tracker_last_successful_sample_ms','8000');").await.unwrap();
+    restore::prepare_snapshot_restore(&source, 10000)
+        .await
+        .unwrap();
+    let native: (i64, i64) = sqlx::query_as("SELECT end_time,duration FROM sessions")
+        .fetch_one(&source)
+        .await
+        .unwrap();
+    assert_eq!(native, (8000, 7000));
+    let title_end: i64 = sqlx::query_scalar("SELECT end_time FROM session_title_samples")
+        .fetch_one(&source)
+        .await
+        .unwrap();
+    assert_eq!(title_end, 8000);
+    source.close().await;
 }
 
 #[tokio::test]
@@ -114,12 +50,8 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
     let outcome = AssertUnwindSafe(async {
     source.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(1,'Source','source.exe',1000,2000,1000);
         INSERT INTO session_title_samples(session_id,title,start_time,end_time) VALUES(1,'Source title',1000,2000);
-        INSERT INTO settings(key,value) VALUES('language','en-US');
-        INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES('source.exe','icon',1);
-        INSERT INTO import_batches(id,imported_at,source_name,source_kind,source_fingerprint,exact_session_count,hour_bucket_count) VALUES('batch',1,'file.csv','patina-csv','fingerprint',1,0);
-        INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,window_title,start_time,end_time,duration) VALUES('batch','exact','External','external.exe','',10,20,10);
-        INSERT INTO web_activity_segments(id,browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at) VALUES(1,'client','chromium','chrome.exe','Example.com','example.com',1000,2000,1000,1000,2000);
-        INSERT INTO web_activity_native_sessions(segment_id,session_id) VALUES(1,1);").await.unwrap();
+        INSERT INTO settings(key,value) VALUES('idle_timeout_secs','900');
+        INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES('source.exe','icon',1);").await.unwrap();
     anonymous_activity::observe(&source, 30)
         .await
         .unwrap();
@@ -133,9 +65,9 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         .unwrap();
     source.close().await;
     target.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(1,'Target','target.exe',10,20,10);
-        INSERT INTO settings(key,value) VALUES('language','zh-CN');
+        INSERT INTO settings(key,value) VALUES('idle_timeout_secs','300');
         CREATE TRIGGER reject_anonymous BEFORE INSERT ON anonymous_activity BEGIN SELECT RAISE(ABORT,'late merge failure'); END;").await.unwrap();
-    let prepared = prepare_snapshot_backup(&archive, RestoreStrategy::Merge)
+    let prepared = prepare_snapshot_backup(&archive)
         .await
         .unwrap();
     let candidate = open_snapshot_pool(&prepared.db_path, false).await.unwrap();
@@ -145,8 +77,6 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         .contains("late merge failure"));
     for table in [
         "session_title_samples",
-        "import_batches",
-        "web_activity_segments",
     ] {
         assert_eq!(
             count_table(&target, table).await.unwrap(),
@@ -168,9 +98,6 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
     assert_eq!(count_table(&target, "sessions").await.unwrap(), 2);
     for table in [
         "session_title_samples",
-        "import_batches",
-        "import_exact_sessions",
-        "web_activity_segments",
     ] {
         assert_eq!(count_table(&target, table).await.unwrap(), 1, "{table}");
     }
@@ -181,13 +108,11 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
     .await
     .unwrap();
     assert_eq!(title_owner, "source.exe");
-    let web_owner: String = sqlx::query_scalar("SELECT exe_name FROM sessions JOIN web_activity_native_sessions w ON sessions.id=w.session_id").fetch_one(&target).await.unwrap();
-    assert_eq!(web_owner, "source.exe");
-    let language: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='language'")
+    let idle_timeout: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='idle_timeout_secs'")
         .fetch_one(&target)
         .await
         .unwrap();
-    assert_eq!(language, "zh-CN");
+    assert_eq!(idle_timeout, "300");
     assert_eq!(
         anonymous_activity::read_range(&target, 0, 100)
             .await

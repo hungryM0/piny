@@ -5,7 +5,7 @@ use crate::data::{
         sessions::read::earliest_activity_start,
     },
 };
-use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
+use crate::domain::activity_read_model::{ANONYMOUS_ACTIVITY_KEY, ANONYMOUS_ACTIVITY_NAME};
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
 pub use patina_activity_model::views::analysis::{Series, Trends};
 use std::collections::BTreeMap;
@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 pub(super) async fn load(
     pool: sqlx::SqlitePool,
     range: Option<(i64, i64)>,
-    locale: crate::Locale,
 ) -> Result<Trends, String> {
     let now = unix_timestamp_millis_i64();
     let earliest = earliest_activity_start(&pool)
@@ -68,14 +67,13 @@ pub(super) async fn load(
         if r.anonymous {
             add_span(
                 ANONYMOUS_ACTIVITY_KEY.into(),
-                crate::text(locale, "common.anonymousActivity"),
+                ANONYMOUS_ACTIVITY_NAME.into(),
                 r.start_time,
                 r.end_time,
             );
             continue;
         }
-        let Some(app) =
-            super::timeline::TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale)
+        let Some(app) = super::timeline::TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name)
         else {
             continue;
         };

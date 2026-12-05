@@ -14,12 +14,10 @@ async fn settle(pool: &SqlitePool) {
     panic!("read model maintenance did not settle");
 }
 
-async fn transactional_snapshot(pool: &SqlitePool) -> (i64, i64, i64, i64, i64, i64, i64) {
+async fn transactional_snapshot(pool: &SqlitePool) -> (i64, i64, i64, i64, i64) {
     let row = sqlx::query(
         "SELECT
            (SELECT SUM(end_time - start_time) FROM sessions) native_duration,
-           (SELECT SUM(end_time - start_time) FROM import_exact_sessions) exact_duration,
-           (SELECT SUM(duration) FROM import_time_buckets) bucket_duration,
            (SELECT source_revision FROM read_model_revision WHERE id = 1) revision,
            (SELECT COUNT(*) FROM activity_summary_dirty_ranges) dirty_ranges,
            (SELECT COUNT(*) FROM app_catalog_dirty_keys) dirty_keys,
@@ -30,8 +28,6 @@ async fn transactional_snapshot(pool: &SqlitePool) -> (i64, i64, i64, i64, i64, 
     .unwrap();
     (
         row.get("native_duration"),
-        row.get("exact_duration"),
-        row.get("bucket_duration"),
         row.get("revision"),
         row.get("dirty_ranges"),
         row.get("dirty_keys"),
@@ -40,26 +36,17 @@ async fn transactional_snapshot(pool: &SqlitePool) -> (i64, i64, i64, i64, i64, 
 }
 
 #[tokio::test]
-async fn derived_signal_write_failures_roll_back_native_and_import_fact_mutations() {
+async fn derived_signal_write_failures_roll_back_native_fact_mutations() {
     let pool = super::contract_tests::setup_pool().await;
     pool.execute(
         "INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration)
-         VALUES ('Editor', 'editor.exe', 0, 1000, 1000);
-         INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-           source_fingerprint, exact_session_count, hour_bucket_count)
-         VALUES ('batch', 1, 'fixture', 'csv', 'fixture', 1, 1);
-         INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-           start_time, end_time, duration)
-         VALUES ('batch', 'exact', 'Imported', 'imported.exe', 2000, 3000, 1000);
-         INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-           bucket_start_time, duration)
-         VALUES ('batch', 'bucket', 'Bucket', 'bucket.exe', 0, 1000);",
+         VALUES ('Editor', 'editor.exe', 0, 1000, 1000);",
     )
     .await
     .unwrap();
     settle(&pool).await;
     let before = transactional_snapshot(&pool).await;
-    assert_eq!(before, (1000, 1000, 1000, 3, 0, 0, 3000));
+    assert_eq!(before, (1000, 1, 0, 0, 1000));
     for failure_point in [
         "BEFORE UPDATE ON read_model_revision",
         "BEFORE INSERT ON activity_summary_dirty_ranges",
@@ -76,16 +63,6 @@ async fn derived_signal_write_failures_roll_back_native_and_import_fact_mutation
              VALUES ('Later', 'later.exe', 4000, 5000, 1000)",
             "UPDATE sessions SET end_time = 1500, duration = 1500",
             "DELETE FROM sessions",
-            "INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-               start_time, end_time, duration)
-             VALUES ('batch', 'another', 'Another', 'another.exe', 5000, 6000, 1000)",
-            "UPDATE import_exact_sessions SET end_time = 3500, duration = 1500",
-            "DELETE FROM import_exact_sessions",
-            "INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-               bucket_start_time, duration)
-             VALUES ('batch', 'another', 'Another', 'another.exe', 3600000, 1000)",
-            "UPDATE import_time_buckets SET duration = 1500",
-            "DELETE FROM import_time_buckets",
         ] {
             let error = sqlx::query(mutation).execute(&pool).await.unwrap_err();
             assert!(
@@ -104,7 +81,7 @@ async fn derived_signal_write_failures_roll_back_native_and_import_fact_mutation
                     .iter()
                     .map(|row| row.end_time - row.start_time)
                     .sum::<i64>(),
-                3000
+                1000
             );
         }
         pool.execute("DROP TRIGGER reject_derived_signal")

@@ -16,7 +16,7 @@ pub(super) async fn load_app_rules(pool: SqlitePool) -> Result<AppRules, String>
     let titles_enabled = titles_enabled
         .as_deref()
         .is_none_or(|v| crate::domain::settings::parse_boolean_setting(v, true));
-    let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT exe_name,app_name FROM import_exact_sessions UNION ALL SELECT exe_name,app_name FROM import_time_buckets UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut *tx).await.map_err(|e|e.to_string())?;
+    let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut *tx).await.map_err(|e|e.to_string())?;
     let overrides: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,17),value FROM settings WHERE key GLOB '__app_override::*'",
     )

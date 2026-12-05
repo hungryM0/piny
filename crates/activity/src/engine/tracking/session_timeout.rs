@@ -173,11 +173,10 @@ fn sustained_participation_window_ms(sustained_participation_secs: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use crate::domain::tracking::SustainedParticipationStatusReason;
     use crate::engine::tracking::active_session;
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::SqlitePool;
 
     fn make_window(overrides: &[(&str, &str)]) -> tracker::WindowInfo {
         let mut window = tracker::WindowInfo {
@@ -213,7 +212,7 @@ mod tests {
 
     async fn setup_test_db() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         pool

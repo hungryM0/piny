@@ -6,8 +6,7 @@ use crate::domain::activity_read_model::{
 };
 use sqlx::{sqlite::SqliteRow, Pool, Row, Sqlite, Transaction};
 
-const CATALOG_PAGE_SQL: &str = "SELECT raw_exe_name, display_app_name app_name, last_seen_ms,
-                has_native_records, has_import_exact_records, has_import_bucket_records
+const CATALOG_PAGE_SQL: &str = "SELECT raw_exe_name, display_app_name app_name, last_seen_ms
          FROM recorded_app_catalog
          WHERE (? = 0 OR LOWER(raw_exe_name) LIKE ? ESCAPE '\\'
                         OR LOWER(display_app_name) LIKE ? ESCAPE '\\')
@@ -23,16 +22,12 @@ struct CatalogFact {
     raw_exe_name: String,
     app_name: String,
     last_seen_ms: i64,
-    origin_rank: i64,
 }
 
 struct CatalogProjection {
     raw_exe_name: String,
     display_app_name: String,
     last_seen_ms: i64,
-    has_native: bool,
-    has_exact: bool,
-    has_bucket: bool,
 }
 
 const NORMALIZED_KEY_SQL: &str = "CASE WHEN LOWER(TRIM(exe_name, ' \"')) LIKE '%.exe'
@@ -108,34 +103,24 @@ async fn rebuild(pool: &Pool<Sqlite>) -> Result<(), String> {
     let rebuild_sql = format!(
         "WITH facts AS (
            SELECT {NORMALIZED_KEY_SQL} app_key, exe_name raw_exe_name, app_name,
-                  start_time last_seen_ms, 0 origin_rank, 1 has_native, 0 has_exact, 0 has_bucket, id record_id
+                  start_time last_seen_ms, id record_id
            FROM sessions WHERE TRIM(exe_name) <> ''
-           UNION ALL
-           SELECT {NORMALIZED_KEY_SQL} app_key, exe_name, app_name,
-                  start_time, 1, 0, 1, 0, id
-           FROM import_exact_sessions WHERE TRIM(exe_name) <> ''
-           UNION ALL
-           SELECT {NORMALIZED_KEY_SQL} app_key, exe_name, app_name,
-                  bucket_start_time, 2, 0, 0, 1, id
-           FROM import_time_buckets WHERE TRIM(exe_name) <> ''
          ), grouped AS (
-           SELECT app_key, MAX(last_seen_ms) last_seen_ms,
-                  MAX(has_native) has_native, MAX(has_exact) has_exact, MAX(has_bucket) has_bucket
+           SELECT app_key, MAX(last_seen_ms) last_seen_ms
            FROM facts WHERE app_key <> '.exe' GROUP BY app_key
          )
          INSERT INTO recorded_app_catalog(
            app_key, raw_exe_name, display_app_name, last_seen_ms,
-           has_native_records, has_import_exact_records, has_import_bucket_records,
            computed_revision, updated_at_ms
          )
          SELECT grouped.app_key,
                 (SELECT raw_exe_name FROM facts raw
                  WHERE raw.app_key = grouped.app_key
-                 ORDER BY raw.last_seen_ms DESC, raw.origin_rank ASC, raw.record_id DESC LIMIT 1),
+                 ORDER BY raw.last_seen_ms DESC, raw.record_id DESC LIMIT 1),
                 COALESCE((SELECT TRIM(app_name) FROM facts named
                  WHERE named.app_key = grouped.app_key AND TRIM(COALESCE(app_name, '')) <> ''
-                 ORDER BY named.origin_rank ASC, named.last_seen_ms DESC, named.record_id DESC LIMIT 1), ''),
-                grouped.last_seen_ms, grouped.has_native, grouped.has_exact, grouped.has_bucket, ?, ?
+                 ORDER BY named.last_seen_ms DESC, named.record_id DESC LIMIT 1), ''),
+                grouped.last_seen_ms, ?, ?
          FROM grouped"
     );
     sqlx::query(sqlx::AssertSqlSafe(rebuild_sql))
@@ -191,16 +176,12 @@ async fn rebuild_key(pool: &Pool<Sqlite>, app_key: &str, generation: i64) -> Res
         sqlx::query(
             "INSERT INTO recorded_app_catalog(
                app_key, raw_exe_name, display_app_name, last_seen_ms,
-               has_native_records, has_import_exact_records, has_import_bucket_records,
                computed_revision, updated_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ) VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT(app_key) DO UPDATE SET
                raw_exe_name = excluded.raw_exe_name,
                display_app_name = excluded.display_app_name,
                last_seen_ms = excluded.last_seen_ms,
-               has_native_records = excluded.has_native_records,
-               has_import_exact_records = excluded.has_import_exact_records,
-               has_import_bucket_records = excluded.has_import_bucket_records,
                computed_revision = excluded.computed_revision,
                updated_at_ms = excluded.updated_at_ms",
         )
@@ -208,9 +189,6 @@ async fn rebuild_key(pool: &Pool<Sqlite>, app_key: &str, generation: i64) -> Res
         .bind(projection.raw_exe_name)
         .bind(projection.display_app_name)
         .bind(projection.last_seen_ms)
-        .bind(projection.has_native)
-        .bind(projection.has_exact)
-        .bind(projection.has_bucket)
         .bind(source_revision)
         .bind(timestamp_ms)
         .execute(&mut *tx)
@@ -236,16 +214,12 @@ async fn rebuild_key(pool: &Pool<Sqlite>, app_key: &str, generation: i64) -> Res
 
 fn catalog_facts_sql() -> String {
     format!(
-        "SELECT raw_exe_name, app_name, window_title, last_seen_ms, origin_rank, record_id
+        "SELECT raw_exe_name, app_name, window_title, last_seen_ms, record_id
          FROM (
-           SELECT exe_name raw_exe_name, app_name, window_title, start_time last_seen_ms, 0 origin_rank, id record_id,
+           SELECT exe_name raw_exe_name, app_name, COALESCE(window_title, '') window_title, start_time last_seen_ms, id record_id,
                   {NORMALIZED_KEY_SQL} app_key FROM sessions
-           UNION ALL
-           SELECT exe_name, app_name, window_title, start_time, 1, id, {NORMALIZED_KEY_SQL} FROM import_exact_sessions
-           UNION ALL
-           SELECT exe_name, app_name, '', bucket_start_time, 2, id, {NORMALIZED_KEY_SQL} FROM import_time_buckets
          ) WHERE app_key = ?
-         ORDER BY last_seen_ms DESC, origin_rank ASC, record_id DESC"
+         ORDER BY last_seen_ms DESC, record_id DESC"
     )
 }
 
@@ -284,7 +258,6 @@ fn map_trackable_catalog_rows(rows: Vec<SqliteRow>) -> Vec<CatalogFact> {
                     raw_exe_name,
                     app_name,
                     last_seen_ms: row.get("last_seen_ms"),
-                    origin_rank: row.get("origin_rank"),
                 },
             )
         })
@@ -293,32 +266,16 @@ fn map_trackable_catalog_rows(rows: Vec<SqliteRow>) -> Vec<CatalogFact> {
 
 fn summarize_catalog_facts(facts: &[CatalogFact]) -> Option<CatalogProjection> {
     let first = facts.first()?;
-    let mut display_app_name = String::new();
-    let mut display_rank = i64::MAX;
-    let mut display_seen = i64::MIN;
-    let mut has_native = false;
-    let mut has_exact = false;
-    let mut has_bucket = false;
-    for fact in facts {
-        has_native |= fact.origin_rank == 0;
-        has_exact |= fact.origin_rank == 1;
-        has_bucket |= fact.origin_rank == 2;
-        if !fact.app_name.trim().is_empty()
-            && (fact.origin_rank < display_rank
-                || (fact.origin_rank == display_rank && fact.last_seen_ms > display_seen))
-        {
-            display_app_name = fact.app_name.trim().to_string();
-            display_rank = fact.origin_rank;
-            display_seen = fact.last_seen_ms;
-        }
-    }
     Some(CatalogProjection {
         raw_exe_name: first.raw_exe_name.clone(),
-        display_app_name,
+        display_app_name: facts
+            .iter()
+            .find_map(|fact| {
+                let name = fact.app_name.trim();
+                (!name.is_empty()).then(|| name.to_owned())
+            })
+            .unwrap_or_default(),
         last_seen_ms: first.last_seen_ms,
-        has_native,
-        has_exact,
-        has_bucket,
     })
 }
 
@@ -352,31 +309,22 @@ pub(super) async fn load_page(
     let facts_sql = format!(
         "WITH facts AS (
                SELECT {NORMALIZED_KEY_SQL} app_key, exe_name raw_exe_name, app_name,
-                      start_time last_seen_ms, 0 origin_rank, 1 has_native, 0 has_exact, 0 has_bucket, id record_id
+                      start_time last_seen_ms, id record_id
                FROM sessions WHERE TRIM(exe_name) <> ''
-               UNION ALL
-               SELECT {NORMALIZED_KEY_SQL}, exe_name, app_name, start_time, 1, 0, 1, 0, id
-               FROM import_exact_sessions WHERE TRIM(exe_name) <> ''
-               UNION ALL
-               SELECT {NORMALIZED_KEY_SQL}, exe_name, app_name, bucket_start_time, 2, 0, 0, 1, id
-               FROM import_time_buckets WHERE TRIM(exe_name) <> ''
              ), grouped AS (
-               SELECT app_key, MAX(last_seen_ms) last_seen_ms, MAX(has_native) has_native_records,
-                      MAX(has_exact) has_import_exact_records, MAX(has_bucket) has_import_bucket_records
+               SELECT app_key, MAX(last_seen_ms) last_seen_ms
                FROM facts WHERE app_key <> '.exe' GROUP BY app_key
              ), catalog AS (
                SELECT grouped.app_key,
                       (SELECT raw_exe_name FROM facts raw WHERE raw.app_key = grouped.app_key
-                       ORDER BY raw.last_seen_ms DESC, raw.origin_rank ASC, raw.record_id DESC LIMIT 1) raw_exe_name,
+                       ORDER BY raw.last_seen_ms DESC, raw.record_id DESC LIMIT 1) raw_exe_name,
                       COALESCE((SELECT TRIM(app_name) FROM facts named
                        WHERE named.app_key = grouped.app_key AND TRIM(COALESCE(app_name, '')) <> ''
-                       ORDER BY named.origin_rank ASC, named.last_seen_ms DESC, named.record_id DESC LIMIT 1), '') app_name,
-                      grouped.last_seen_ms, grouped.has_native_records,
-                      grouped.has_import_exact_records, grouped.has_import_bucket_records
+                       ORDER BY named.last_seen_ms DESC, named.record_id DESC LIMIT 1), '') app_name,
+                      grouped.last_seen_ms
                FROM grouped
              )
-             SELECT raw_exe_name, app_name, last_seen_ms, has_native_records,
-                    has_import_exact_records, has_import_bucket_records
+             SELECT raw_exe_name, app_name, last_seen_ms
              FROM catalog
               WHERE (? = 0 OR LOWER(raw_exe_name) LIKE ? ESCAPE '\\' OR LOWER(app_name) LIKE ? ESCAPE '\\')
                 AND (? = 0 OR last_seen_ms < ? OR (last_seen_ms = ? AND raw_exe_name > ?))
@@ -436,9 +384,6 @@ pub(super) async fn load_page(
             raw_exe_name: row.get("raw_exe_name"),
             app_name: row.get("app_name"),
             last_seen_ms: row.get("last_seen_ms"),
-            has_native_records: row.get::<i64, _>("has_native_records") == 1,
-            has_import_exact_records: row.get::<i64, _>("has_import_exact_records") == 1,
-            has_import_bucket_records: row.get::<i64, _>("has_import_bucket_records") == 1,
         };
         let trackable = if activity_fact_requires_metadata_check(&item.raw_exe_name) {
             match normalize_app_key(&item.raw_exe_name) {
@@ -448,9 +393,6 @@ pub(super) async fn load_page(
                         item.raw_exe_name = projection.raw_exe_name;
                         item.app_name = projection.display_app_name;
                         item.last_seen_ms = projection.last_seen_ms;
-                        item.has_native_records = projection.has_native;
-                        item.has_import_exact_records = projection.has_exact;
-                        item.has_import_bucket_records = projection.has_bucket;
                         true
                     } else {
                         false
@@ -520,17 +462,12 @@ async fn prune_untrackable_catalog_rows(tx: &mut Transaction<'_, Sqlite>) -> Res
             if let Some(projection) = summarize_catalog_facts(&facts) {
                 sqlx::query(
                     "UPDATE recorded_app_catalog
-                     SET raw_exe_name = ?, display_app_name = ?, last_seen_ms = ?,
-                         has_native_records = ?, has_import_exact_records = ?,
-                         has_import_bucket_records = ?
+                     SET raw_exe_name = ?, display_app_name = ?, last_seen_ms = ?
                      WHERE app_key = ?",
                 )
                 .bind(projection.raw_exe_name)
                 .bind(projection.display_app_name)
                 .bind(projection.last_seen_ms)
-                .bind(projection.has_native)
-                .bind(projection.has_exact)
-                .bind(projection.has_bucket)
                 .bind(&app_key)
                 .execute(&mut **tx)
                 .await
@@ -570,20 +507,14 @@ async fn current_revision(tx: &mut Transaction<'_, Sqlite>) -> Result<i64, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema::{
-        ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL,
-        IMPORT_DATA_ISOLATION_SCHEMA_SQL, IMPORT_DATA_SCHEMA_SQL,
-    };
+
     use sqlx::{Executor, SqlitePool};
 
     async fn setup_pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
-        pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
         pool
     }
 
@@ -645,10 +576,7 @@ mod tests {
         use serde_json::json;
         use std::time::Instant;
         let pool = setup_pool().await;
-        pool.execute("INSERT INTO import_batches(id, imported_at, source_name, source_kind, source_fingerprint, exact_session_count, hour_bucket_count) VALUES ('perf',1,'fixture','csv','perf',20000,10000)").await.unwrap();
         pool.execute("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<79999) INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration) SELECT 'Native App '||(i%1500), printf('catalog-perf-%04d.exe', i%1500), i*1000, i*1000+500, 500 FROM n").await.unwrap();
-        pool.execute("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<19999) INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name, start_time, end_time, duration) SELECT 'perf','exact-'||i,'Imported App '||(i%1500),printf('catalog-perf-%04d.exe',(i+300)%1500),i*1200,i*1200+600,600 FROM n").await.unwrap();
-        pool.execute("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<9999) INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name, bucket_start_time, duration) SELECT 'perf','bucket-'||i,'Bucket App '||(i%1500),printf('catalog-perf-%04d.exe',(i+600)%1500),i*3600000,60000 FROM n").await.unwrap();
         rebuild(&pool).await.unwrap();
         pool.execute("ANALYZE").await.unwrap();
         let first = load_page(&pool, None, String::new(), 120).await.unwrap();
@@ -729,138 +657,7 @@ mod tests {
         fallback_pool.close().await;
         println!(
             "PATINA_CATALOG_BENCH={}",
-            json!({"measurements":measurements,"metadata":{"nativeRecords":80000,"exactImportRecords":20000,"bucketImportRecords":10000,"distinctApps":1500,"fallbackNativeRecords":300}})
+            json!({"measurements":measurements,"metadata":{"nativeRecords":80000,"distinctApps":1500,"fallbackNativeRecords":300}})
         );
-    }
-
-    #[tokio::test]
-    async fn catalog_rebuild_preserves_priority_search_and_last_record_deletion() {
-        let pool = setup_pool().await;
-        sqlx::query(
-            "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-               source_fingerprint, exact_session_count, hour_bucket_count)
-             VALUES ('batch', 1, 'fixture', 'csv', 'fixture', 1, 1)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-               start_time, end_time, duration)
-             VALUES ('batch', 'exact', 'Exact Name', 'CODE', 100, 200, 100)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_time_buckets(batch_id, fingerprint, app_name, exe_name,
-               bucket_start_time, duration)
-             VALUES ('batch', 'bucket', 'Bucket Name', 'code.exe', 300, 100)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, start_time, end_time, duration)
-             VALUES ('Native 100%_Name', '\"Code.EXE\"', 50, 60, 10)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, window_title, start_time, end_time, duration)
-             VALUES ('Alma', 'alma-0.0.750-win-x64.exe', 'Alma 安装', 70, 80, 10)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        rebuild(&pool).await.unwrap();
-        let page = load_page(&pool, None, "100%_".into(), 20).await.unwrap();
-        assert_eq!(page.read_path, "projection");
-        assert_eq!(page.rows.len(), 1);
-        assert_eq!(page.rows[0].app_name, "Native 100%_Name");
-        assert!(page.rows[0].has_native_records);
-        assert!(page.rows[0].has_import_exact_records);
-        assert!(page.rows[0].has_import_bucket_records);
-        let lifecycle_page = load_page(&pool, None, "alma".into(), 20).await.unwrap();
-        assert!(lifecycle_page.rows.is_empty());
-
-        sqlx::query("DELETE FROM sessions")
-            .execute(&pool)
-            .await
-            .unwrap();
-        maintain_once(&pool).await.unwrap();
-        let page = load_page(&pool, None, "code".into(), 20).await.unwrap();
-        assert_eq!(page.rows.len(), 1);
-        assert_eq!(page.rows[0].app_name, "Exact Name");
-        assert!(!page.rows[0].has_native_records);
-
-        sqlx::query("DELETE FROM import_batches WHERE id = 'batch'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        while maintain_once(&pool).await.unwrap() {}
-        let page = load_page(&pool, None, "code".into(), 20).await.unwrap();
-        assert!(page.rows.is_empty());
-    }
-
-    #[tokio::test]
-    async fn full_rebuild_excludes_untrackable_facts_from_catalog_metadata() {
-        let pool = setup_pool().await;
-        sqlx::query(
-            "INSERT INTO import_batches(id, imported_at, source_name, source_kind,
-               source_fingerprint, exact_session_count, hour_bucket_count)
-             VALUES ('mixed', 1, 'fixture', 'csv', 'mixed', 1, 0)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO import_exact_sessions(batch_id, fingerprint, app_name, exe_name,
-               window_title, start_time, end_time, duration)
-             VALUES ('mixed', 'normal', 'Alma', 'product-0.0.750-win-x64.exe',
-               'Alma', 100, 110, 10)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO sessions(app_name, exe_name, window_title, start_time, end_time, duration)
-             VALUES ('Setup Host', 'product-0.0.750-win-x64.exe', 'Alma 安装', 200, 210, 10)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        rebuild(&pool).await.unwrap();
-        let page = load_page(&pool, None, "alma".into(), 20).await.unwrap();
-        assert_eq!(page.rows.len(), 1);
-        assert_eq!(page.rows[0].app_name, "Alma");
-        assert_eq!(page.rows[0].last_seen_ms, 100);
-        assert!(!page.rows[0].has_native_records);
-        assert!(page.rows[0].has_import_exact_records);
-
-        sqlx::query("DROP TABLE recorded_app_catalog")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let fallback = load_page(&pool, None, "alma".into(), 20).await.unwrap();
-        assert_eq!(fallback.read_path, "facts");
-        assert_eq!(fallback.fallback_reason, Some("projection_unavailable"));
-        assert_eq!(fallback.rows.len(), 1);
-        assert_eq!(fallback.rows[0].app_name, "Alma");
-        assert_eq!(fallback.rows[0].last_seen_ms, 100);
-        assert!(!fallback.rows[0].has_native_records);
-        assert!(fallback.rows[0].has_import_exact_records);
-        let false_match = load_page(&pool, None, "setup".into(), 20).await.unwrap();
-        assert!(false_match.rows.is_empty());
-        let state: String = sqlx::query_scalar(
-            "SELECT state FROM read_model_state WHERE model_name = 'app_catalog'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(state, "invalid");
     }
 }

@@ -25,13 +25,3 @@ pub mod windows {
     #[cfg(feature = "sampling")]
     pub mod signal_sampling;
 }
-
-mod dpi;
-pub use dpi::enable_monitor_dpi;
-
-#[cfg(feature = "credentials")]
-pub mod credentials {
-    mod store;
-    mod windows_credentials;
-    pub use store::{CredentialStore, WebDavCredentialStore};
-}

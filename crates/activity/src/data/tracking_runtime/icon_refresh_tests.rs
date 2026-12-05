@@ -1,6 +1,6 @@
 use crate::data::{schema, tracking_runtime::TrackingRuntimeDataStore};
 use crate::engine::tracking::metadata::{
-    ensure_icon_cache_with, IconMetadataSource, ICON_REFRESH_INTERVAL_MS,
+    ensure_icon_cache_with, IconMetadataSource, IconNegativeCache, ICON_REFRESH_INTERVAL_MS,
 };
 use crate::engine::tracking::ports::{TrackingDataError, TrackingDataStore};
 use sqlx::{Executor, SqlitePool};
@@ -89,12 +89,14 @@ async fn refresh_pipeline_preserves_fresh_icons_and_refreshes_only_when_due() {
 async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() {
     let exe = "refresh-failure.exe";
     let (pool, store) = fixture(exe, None).await;
+    let cache = IconNegativeCache::default();
     let mut identity = source(exe);
     identity.app_user_model_id = "package!App";
-    refresh(&store, identity, || 10_000, || async { None })
+    refresh_with_cache(&cache, &store, identity, || 10_000, || async { None })
         .await
         .unwrap();
-    refresh(
+    refresh_with_cache(
+        &cache,
         &store,
         identity,
         || 50_000,
@@ -108,7 +110,8 @@ async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() 
             .await
             .unwrap();
     assert_eq!(row, ("old".into(), None));
-    refresh(
+    refresh_with_cache(
+        &cache,
         &store,
         identity,
         || 10_000 + (60 * 60 * 1000),
@@ -172,11 +175,26 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
+    refresh_with_cache(&IconNegativeCache::default(), data, source, clock, extract).await
+}
+
+async fn refresh_with_cache<F, Fut>(
+    cache: &IconNegativeCache,
+    data: &dyn TrackingDataStore,
+    source: IconMetadataSource<'_>,
+    clock: impl Fn() -> i64,
+    extract: F,
+) -> Result<(), TrackingDataError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
     ensure_icon_cache_with(
         data,
         source,
         clock,
         &Arc::new(Semaphore::new(2)),
+        cache,
         |permit| async move {
             let _permit = permit;
             extract().await
@@ -196,6 +214,7 @@ async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
         source(exe),
         || 100,
         &semaphore,
+        &IconNegativeCache::default(),
         |_permit| async { panic!("capacity exhausted") },
     )
     .await
@@ -210,6 +229,7 @@ async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
         source(exe),
         || 100,
         &semaphore,
+        &IconNegativeCache::default(),
         |_permit| async { Some("old".into()) },
     )
     .await
@@ -304,6 +324,7 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
             source("cancelled-native-icon.exe"),
             || 100,
             &task_semaphore,
+            &IconNegativeCache::default(),
             |permit| async move {
                 crate::engine::tracking::metadata::run_icon_extraction(permit, move || {
                     let _ = started.send(());
@@ -329,6 +350,7 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
             source("new-native-icon.exe"),
             || 101,
             &semaphore,
+            &IconNegativeCache::default(),
             |_permit| async { panic!("cancelled native work allowed replacement work") },
         )
         .await
@@ -357,6 +379,7 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
         source("cancelled-native-icon.exe"),
         || 102,
         &semaphore,
+        &IconNegativeCache::default(),
         |_permit| async { Some("recovered".into()) },
     )
     .await
@@ -376,13 +399,19 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
 async fn refresh_write_failure_enters_backoff_without_losing_cached_content() {
     let exe = "refresh-write-failure.exe";
     let (pool, store) = fixture(exe, None).await;
+    let cache = IconNegativeCache::default();
     pool.execute("CREATE TRIGGER fail_icon_update BEFORE UPDATE ON icon_cache BEGIN SELECT RAISE(ABORT, 'fixture write error'); END;").await.unwrap();
-    assert!(
-        refresh(&store, source(exe), || 10, || async { Some("new".into()) })
-            .await
-            .is_err()
-    );
-    refresh(
+    assert!(refresh_with_cache(
+        &cache,
+        &store,
+        source(exe),
+        || 10,
+        || async { Some("new".into()) }
+    )
+    .await
+    .is_err());
+    refresh_with_cache(
+        &cache,
         &store,
         source(exe),
         || 11,

@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 const AREAS: &[(&str, &str, &str)] = &[
     (
-        "window process and command dispatch",
-        r"^(?:apps/patina/src/(?:main\.rs|lib\.rs|window_process|tray|message_loop)|apps/patina-ui/src/(?:lib\.rs|windows/mod\.rs|client/)|crates/desktop-protocol/src/)",
-        r"^(?:apps/patina/tests/(?:today|pages/resident|resources|lifecycle|handshake)|crates/desktop-protocol/)",
+        "background recorder lifecycle",
+        r"^apps/patina/src/(?:main\.rs|lifecycle\.rs)",
+        r"^apps/patina/tests/lifecycle",
     ),
     (
         "tracking lifecycle",
@@ -21,17 +21,17 @@ const AREAS: &[(&str, &str, &str)] = &[
     (
         "backup and restore",
         r"^crates/(?:activity|storage)/src/.*(?:backup|restore)",
-        r"^(?:crates/(?:activity|storage)/(?:src/.*(?:backup|restore)|tests/contracts/storage)|apps/patina(?:-ui)?/tests/pages/storage)",
+        r"^(?:crates/(?:activity|storage)/(?:src/.*(?:backup|restore)|tests/contracts/storage))",
     ),
     (
         "export",
-        r"^(?:crates/(?:activity|storage)/src/.*export|apps/patina-ui/src/.*export)",
-        r"^(?:crates/(?:activity|storage)/(?:src/.*export|tests/contracts/storage)|apps/patina(?:-ui)?/tests/pages/storage)",
+        r"^(?:crates/(?:activity|storage)/src/.*export)",
+        r"^(?:crates/(?:activity|storage)/(?:src/.*export|tests/contracts/storage))",
     ),
     (
         "data read model",
-        r"^(?:crates/activity/src/data/activity_read_model|apps/patina-ui/src/features/data|crates/storage/src/.*activity_read_model)",
-        r"^(?:crates/(?:activity|storage)/(?:src/.*activity_read_model|tests/contracts\.rs)|apps/patina(?:-ui)?/tests/pages/(?:data_range|trend_chart))",
+        r"^(?:crates/activity/src/data/activity_read_model|crates/storage/src/.*activity_read_model)",
+        r"^(?:crates/(?:activity|storage)/(?:src/.*activity_read_model|tests/contracts\.rs))",
     ),
     (
         "native probe",
@@ -40,18 +40,18 @@ const AREAS: &[(&str, &str, &str)] = &[
     ),
     (
         "settings persistence",
-        r"^(?:apps/patina-ui/src/features/settings|crates/(?:activity|storage)/src/data/repositories/[^/]*settings)",
-        r"^(?:apps/patina(?:-ui)?/tests/pages/(?:storage|services|schemes)|crates/(?:activity|storage)/.*settings)",
+        r"^crates/(?:activity|storage)/src/(?:recording/preferences|data/repositories/[^/]*settings)",
+        r"^crates/(?:activity|storage)/(?:.*settings|tests/contracts)",
     ),
     (
-        "updater and installation",
-        r"^(?:crates/updater/src/|packaging/windows/)",
-        r"^(?:crates/updater/|apps/patina/tests/updater)",
+        "installation",
+        r"^packaging/windows/",
+        r"^apps/patina/tests/lifecycle",
     ),
 ];
 
 pub(super) fn check(files: &[Change], registered: &BTreeSet<String>, errors: &mut Vec<String>) {
-    let inline = Regex::new(r"^\s*#\[\s*(?:(?:tokio|gpui)::)?test(?:\s*\(.*\))?\s*\]").unwrap();
+    let inline = Regex::new(r"^\s*#\[\s*(?:(?:tokio)::)?test(?:\s*\(.*\))?\s*\]").unwrap();
     for (name, production, evidence) in AREAS {
         let production = Regex::new(production).unwrap();
         let focused = Regex::new(evidence).unwrap();

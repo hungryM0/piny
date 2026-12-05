@@ -1,8 +1,8 @@
+use super::signing::{Artifact, Config, MAX_INSTALLER, MAX_MANIFEST, Manifest, Release};
 use super::{
     EXECUTABLE, MANIFEST, Result, TARGETS, Target, Version, arch, asset_url, installer_name,
     version,
 };
-use patina_updater::{Artifact, Config, MAX_INSTALLER, MAX_MANIFEST, Manifest, Release};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -19,7 +19,7 @@ pub struct InstallerInput {
 }
 
 pub fn plain_https(base: &str) -> Result<String> {
-    let url = patina_updater::https_url(base)?;
+    let url = super::signing::https_url(base)?;
     if url.query().is_some() {
         return Err("Download base URL cannot include a query".into());
     }
@@ -115,13 +115,11 @@ pub fn verify_signed_installer(
     }
     let release = Release {
         version: version.to_string(),
-        notes: String::new(),
         target,
-        url: entry.url.clone(),
         signature: entry.signature.clone(),
         size: entry.size,
     };
-    patina_updater::verify(&mut File::open(file)?, &release, config)?;
+    super::signing::verify(&mut File::open(file)?, &release, config)?;
     Ok(())
 }
 
@@ -328,18 +326,5 @@ pub fn advance(next: &Manifest, current: &Manifest) -> Result<()> {
 }
 
 pub fn advance_from_file(next: &Manifest, path: &Path) -> Result<()> {
-    let raw = read_manifest_json(path)?;
-    // Pre-migration mirrors store Tauri's static manifest under the same object key.
-    if raw.get("schema").is_none()
-        && raw.get("application").is_none()
-        && raw["platforms"].is_object()
-        && let Some(published) = raw["version"].as_str()
-    {
-        let previous = version(published)?;
-        if previous <= Version::new(1, 10, 0) && previous < mirror_version(next)? {
-            return Ok(());
-        }
-        return Err("Mirror must advance past the published Tauri version".into());
-    }
-    advance(next, &parse_manifest(raw)?)
+    advance(next, &read_manifest(path)?)
 }

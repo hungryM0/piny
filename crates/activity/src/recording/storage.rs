@@ -1,10 +1,7 @@
 use super::desktop::{RecordingSignals, TrackingHost};
-use crate::data::{
-    backup, export, import, remote_backup::native::Dav, repositories::import_batches,
-    user_data_maintenance as cleanup,
-};
+use crate::data::{backup, export, user_data_maintenance as cleanup};
 use patina_activity_model::views::storage::{
-    DavAccount, MovePreview, RestorePreview, StorageInfo, StorageReply,
+    MovePreview, RestorePreview, StorageInfo, StorageReply,
 };
 use sqlx::SqlitePool;
 use std::{
@@ -23,103 +20,21 @@ use patina_storage::location::{
 pub(super) struct Storage {
     profile: PathBuf,
     database: PathBuf,
-    dav: Dav,
-    jobs: crate::data::storage_jobs::StorageJobs,
-    operation: Mutex<bool>,
+    operation: Mutex<()>,
     install_bytes: tokio::sync::OnceCell<u64>,
-    prepared: Mutex<Option<(String, PathBuf, Option<tempfile::TempDir>)>>,
+    prepared: Mutex<Option<(String, PathBuf)>>,
 }
 impl Storage {
-    pub(super) fn new(profile: &Path, database: &Path, pool: SqlitePool) -> Self {
-        let root = profile.to_owned();
-        let remote_pool = pool.clone();
-        let snapshot_pool = pool.clone();
-        let location = load_location(profile).ok();
-        // An isolated profile must never acquire access to the production credential ledger.
-        let released_roaming = location
-            .as_ref()
-            .filter(|s| s.upgraded_from_tauri)
-            .and_then(|_| {
-                let roaming = PathBuf::from(std::env::var_os("APPDATA")?).join("Patina");
-                let is_profile =
-                    |path: &Path| same_file::is_same_file(path, profile).unwrap_or(false);
-                let production = is_profile(&roaming)
-                    || std::env::var_os("LOCALAPPDATA")
-                        .is_some_and(|p| is_profile(&PathBuf::from(p).join("Patina")));
-                production.then_some(roaming)
-            });
-        let dav = Dav::new(profile, released_roaming.as_deref());
-        let jobs = crate::data::storage_jobs::StorageJobs {
-            pool,
-            profile: profile.into(),
-            legacy: released_roaming.clone().unwrap_or_else(|| profile.into()),
-            database: database.into(),
-            backups: location
-                .and_then(|s| s.backups)
-                .unwrap_or_else(|| profile.join("backups")),
-            temp: database
-                .parent()
-                .unwrap_or(profile)
-                .join("remote-backup-temp"),
-            target: Box::new(move || {
-                let dav = Dav::new(&root, released_roaming.as_deref());
-                let db = remote_pool.clone();
-                Box::pin(async move {
-                    let (client, config) = dav.client(&db).await?;
-                    Ok(crate::data::remote_backup::ScheduledWebDavTarget { client, config })
-                })
-            }),
-            snapshot: Box::new(move |path| {
-                let db = snapshot_pool.clone();
-                Box::pin(async move {
-                    backup::write_snapshot_archive_create_new(
-                        &db,
-                        &[path],
-                        env!("CARGO_PKG_VERSION"),
-                    )
-                    .await?;
-                    Ok(())
-                })
-            }),
-        };
+    fn new(profile: &Path, database: &Path) -> Self {
         Self {
             profile: profile.into(),
             database: database.into(),
-            dav,
-            jobs,
             operation: Default::default(),
             install_bytes: Default::default(),
             prepared: Default::default(),
         }
     }
-    pub(super) async fn run_jobs(self: Arc<Self>) -> Result<(), String> {
-        loop {
-            {
-                let stopped = self.operation.lock().await;
-                if *stopped {
-                    return Ok(());
-                }
-                if let Err(e) = crate::data::scheduled_backup::tick(&self.jobs).await {
-                    eprintln!("scheduled backup: {e}");
-                }
-                if let Err(e) = crate::data::scheduled_export::tick(&self.jobs).await {
-                    eprintln!("scheduled export: {e}");
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    }
     fn protect(&self, path: &Path) -> Result<(), String> {
-        for reserved in ["webdav-credentials", "tools", "remote-backup-temp"] {
-            if self.profile.join(reserved).exists()
-                && crate::data::storage_path_safety::resolved_path_is_same_or_child(
-                    path,
-                    &self.profile.join(reserved),
-                )?
-            {
-                return Err("Choose an output file outside Patina's managed storage".into());
-            }
-        }
         if path.exists()
             && same_file::is_same_file(path, &self.database).map_err(|e| e.to_string())?
         {
@@ -160,7 +75,7 @@ impl StorageOperations {
         runtime: tokio::runtime::Handle,
     ) -> Self {
         Self {
-            storage: Arc::new(Storage::new(profile, database, pool.clone())),
+            storage: Arc::new(Storage::new(profile, database)),
             pool,
             signals,
             runtime,
@@ -178,13 +93,6 @@ impl StorageOperations {
             .await
             .map_err(|error| crate::ActivityError::Rejected(error.to_string()))?
     }
-    pub(super) async fn run_jobs(self) -> Result<(), String> {
-        self.storage.run_jobs().await
-    }
-    pub(super) async fn stop(&self) {
-        let mut stopped = self.storage.operation.lock().await;
-        *stopped = true;
-    }
 }
 
 impl Storage {
@@ -194,10 +102,7 @@ impl Storage {
         host: &RecordingSignals,
         request: StorageRequest,
     ) -> Result<StorageReply, crate::ActivityError> {
-        let stopped = self.operation.lock().await;
-        if *stopped {
-            return Err("storage has stopped".into());
-        }
+        let _operation = self.operation.lock().await;
         let s = self;
         use StorageRequest::*;
         let value = match request {
@@ -218,34 +123,6 @@ impl Storage {
                     )
                 }
             }
-            ResumeAfterUpdate(page) => {
-                if let Some(page) = page {
-                    if ![
-                        "Today",
-                        "History",
-                        "Data",
-                        "AppManagement",
-                        "Settings",
-                        "About",
-                        "",
-                    ]
-                    .contains(&page.as_str())
-                    {
-                        return Err("Invalid resume page".into());
-                    }
-                    sqlx::query("INSERT INTO settings(key,value) VALUES('__update_resume_page',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-                        .bind(page).execute(pool).await.map_err(|e| e.to_string())?;
-                    StorageReply::Done
-                } else {
-                    let page = sqlx::query_scalar::<_, String>(
-                        "DELETE FROM settings WHERE key='__update_resume_page' RETURNING value",
-                    )
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    StorageReply::Text(page)
-                }
-            }
             Info => {
                 let install = std::env::current_exe()
                     .map_err(|e| e.to_string())?
@@ -262,14 +139,6 @@ impl Storage {
                 .map(|m| m.len())
                 .sum::<u64>();
                 let location = load_location(&s.profile)?;
-                let dav = crate::data::repositories::remote_backup_settings::load_config(pool)
-                    .await?
-                    .map(|config| DavAccount {
-                        url: config.url,
-                        username: config.username,
-                        remote_dir: config.remote_dir,
-                    });
-                // Each resident executable belongs to one installed generation.
                 let install_bytes = *s
                     .install_bytes
                     .get_or_try_init(|| async {
@@ -291,7 +160,6 @@ impl Storage {
                     bytes,
                     pending: location.pending,
                     move_error: location.move_error,
-                    dav,
                 })
             }
             PreviewMove(directory) => {
@@ -325,25 +193,6 @@ impl Storage {
                 tmp.persist(path).map_err(|e| e.to_string())?;
                 StorageReply::ExportCount(count)
             }
-            Convert(path) => {
-                StorageReply::Converted(import::destructure::destructure_external_file(path).await?)
-            }
-            PreviewCsv(path) => {
-                StorageReply::Csv(import::preview::preview_in_pool(pool, path).await?)
-            }
-            Import { path, fingerprint } => {
-                let parsed = import::prepared::prepare_canonical_import(path, fingerprint).await?;
-                let _lock = host.projection().transition.lock().await;
-                let report = import::prepared::commit_in_pool(pool, parsed).await?;
-                host.notify();
-                StorageReply::Imported(report)
-            }
-            Batches => StorageReply::Batches(import_batches::list(pool).await?),
-            DeleteBatch(id) => {
-                let report = import_batches::delete(pool, &id).await?;
-                host.notify();
-                StorageReply::Deleted(report)
-            }
             Backup(path) => {
                 s.protect(&path)?;
                 StorageReply::Backup(
@@ -353,7 +202,7 @@ impl Storage {
             PreviewRestore(path) => {
                 let p = backup::preview(&path).await?;
                 let file_path = PathBuf::from(&path);
-                *s.prepared.lock().await = Some((p.hash.clone(), path.into(), None));
+                *s.prepared.lock().await = Some((p.hash.clone(), path.into()));
                 StorageReply::Restore(RestorePreview {
                     preview: p,
                     file_path,
@@ -361,8 +210,7 @@ impl Storage {
             }
             Restore { hash, replace } => {
                 let mut selected = s.prepared.lock().await;
-                let (expected, path, _temp) =
-                    selected.as_ref().ok_or("Preview the backup first")?;
+                let (expected, path) = selected.as_ref().ok_or("Preview the backup first")?;
                 if expected != &hash {
                     return Err(crate::ActivityError::Conflict(
                         "Backup preview expired".into(),
@@ -373,15 +221,7 @@ impl Storage {
                     Some(&hash),
                 )
                 .map_err(|e| e.to_string())?;
-                let cand = backup::prepare_snapshot_backup(
-                    &source.path,
-                    if replace {
-                        backup::RestoreStrategy::Replace
-                    } else {
-                        backup::RestoreStrategy::Merge
-                    },
-                )
-                .await?;
+                let cand = backup::prepare_snapshot_backup(&source.path).await?;
                 let _lock = host.projection().transition.lock().await;
                 let src = crate::data::sqlite_pool::open_single_connection_sqlite_pool(
                     &cand.db_path,
@@ -413,78 +253,6 @@ impl Storage {
                 host.notify();
                 StorageReply::Done
             }
-            DavInfo => StorageReply::DavConfig(s.dav.snapshot(pool).await?),
-            DavReveal(_) => StorageReply::Text(s.dav.reveal(pool).await?),
-            DavClear => StorageReply::DavConfig(s.dav.clear(pool).await?),
-            DavSave {
-                url,
-                username,
-                directory,
-                password,
-            } => {
-                use crate::data::dav_config::{PasswordUpdate, SaveConfigInput};
-                StorageReply::DavConfig(
-                    s.dav
-                        .save(
-                            pool,
-                            SaveConfigInput {
-                                url,
-                                username,
-                                remote_dir: Some(directory),
-                                operation_id: uuid::Uuid::new_v4().to_string(),
-                                password_update: password
-                                    .map_or(PasswordUpdate::Keep, |password| {
-                                        PasswordUpdate::Replace { password }
-                                    }),
-                            },
-                        )
-                        .await?,
-                )
-            }
-            DavTest {
-                url,
-                username,
-                directory,
-                password,
-            } => {
-                s.dav
-                    .test(pool, &url, &username, &directory, password)
-                    .await?;
-                StorageReply::Done
-            }
-            DavUpload {
-                file,
-                url,
-                username,
-                directory,
-            } => StorageReply::DavUpload(
-                s.dav
-                    .upload(pool, file, &url, &username, &directory)
-                    .await?,
-            ),
-            DavList => StorageReply::DavList(s.dav.list(pool).await?),
-            DavDownload(id) => {
-                let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-                let (path, p) = s.dav.download(pool, &id, tmp.path()).await?;
-                let file_path = PathBuf::from(&path);
-                *s.prepared.lock().await = Some((p.hash.clone(), path, Some(tmp)));
-                StorageReply::Restore(RestorePreview {
-                    preview: p,
-                    file_path,
-                })
-            }
-            Schedule { backup: true } => StorageReply::BackupSchedule(Box::new(
-                crate::data::scheduled_backup::get_snapshot(&s.jobs).await?,
-            )),
-            Schedule { backup: false } => StorageReply::ExportSchedule(Box::new(
-                crate::data::scheduled_export::get_snapshot(&s.jobs).await?,
-            )),
-            SaveBackupSchedule(input) => StorageReply::BackupSchedule(Box::new(
-                crate::data::scheduled_backup::save_config(&s.jobs, input).await?,
-            )),
-            SaveExportSchedule(input) => StorageReply::ExportSchedule(Box::new(
-                crate::data::scheduled_export::save_config(&s.jobs, input).await?,
-            )),
         };
         Ok(value)
     }

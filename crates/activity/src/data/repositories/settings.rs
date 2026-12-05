@@ -66,27 +66,7 @@ pub async fn insert_missing_for_restore(
     tx: &mut Transaction<'_, Sqlite>,
     settings: &[BackupSetting],
 ) -> Result<(), String> {
-    // A merge may add a source WebDAV config, but cannot grant access to a
-    // destination installation's legacy credential. Existing pairings are retained.
-    let has_destination_config: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM settings WHERE key=?)")
-            .bind(super::remote_backup_settings::WEBDAV_BACKUP_URL_KEY)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(|e| e.to_string())?;
-    if !has_destination_config
-        && settings
-            .iter()
-            .any(|setting| setting.key == super::remote_backup_settings::WEBDAV_BACKUP_URL_KEY)
-    {
-        super::remote_backup_settings::detach_for_restore(tx).await?;
-    }
     for setting in settings {
-        if setting.key == super::remote_backup_settings::WEBDAV_CREDENTIAL_REF_KEY
-            || setting.key == super::remote_backup_settings::WEBDAV_SAVE_ID_KEY
-        {
-            continue;
-        }
         sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")
             .bind(&setting.key)
             .bind(&setting.value)

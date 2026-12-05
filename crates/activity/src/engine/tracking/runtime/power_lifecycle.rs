@@ -56,13 +56,13 @@ pub(super) async fn flush_pending_power_stop_and_publish<H: TrackingHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::{repositories::sessions, schema, tracking_runtime::TrackingRuntimeDataStore};
+    use crate::data::{repositories::sessions, tracking_runtime::TrackingRuntimeDataStore};
     use sqlx::{Executor, SqlitePool};
 
     #[tokio::test]
     async fn resumed_tracking_drains_the_old_stop_before_start_and_late_handlers_are_noops() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());
@@ -116,7 +116,7 @@ mod tests {
     #[tokio::test]
     async fn failed_power_seal_keeps_pending_boundary_and_cannot_enable_tracking() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());

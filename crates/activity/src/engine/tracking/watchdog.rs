@@ -234,12 +234,10 @@ mod tests {
 
     #[tokio::test]
     async fn queued_watchdog_cannot_seal_a_new_sample_and_failed_seals_remain_retryable() {
-        use crate::data::{
-            repositories::sessions, schema, tracking_runtime::TrackingRuntimeDataStore,
-        };
+        use crate::data::{repositories::sessions, tracking_runtime::TrackingRuntimeDataStore};
         use sqlx::Executor;
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());

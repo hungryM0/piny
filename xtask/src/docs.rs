@@ -7,13 +7,7 @@ use std::{
     process::Command,
 };
 
-const ENTRY: &[&str] = &[
-    "AGENTS.md",
-    "README.md",
-    "README.zh-CN.md",
-    "CONTRIBUTING.md",
-    ".github/pull_request_template.md",
-];
+const ENTRY: &[&str] = &["AGENTS.md", "README.md"];
 
 fn top_document(file: &str) -> bool {
     file.strip_prefix("docs/")
@@ -27,8 +21,7 @@ fn selected(file: &str, archives: bool) -> bool {
     ENTRY.contains(&file)
         || file == "CHANGELOG.md"
         || file.starts_with("docs/") && !file.starts_with("docs/archive/")
-        || (file.starts_with("examples/") || file.starts_with("vendor/gpui-platform/"))
-            && file.ends_with("/README.md")
+        || file.starts_with("examples/") && file.ends_with("/README.md")
 }
 
 struct Markup {

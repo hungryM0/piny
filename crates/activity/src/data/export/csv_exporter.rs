@@ -1,5 +1,5 @@
 use super::common::{
-    current_time_ms, load_export_locale, load_rows, replace_output_file, resolve_export_fields,
+    current_time_ms, load_rows, replace_output_file, resolve_export_fields,
     sanitize_csv_text_for_excel, unique_temp_path, ExportRow, ExportTimeFilter, ExportValue,
 };
 use sqlx::{Pool, Sqlite};
@@ -13,7 +13,6 @@ pub async fn export_to_csv(
     selected_fields: Option<&[String]>,
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
-    let locale = load_export_locale(pool).await?;
     let filter = ExportTimeFilter {
         start_time,
         end_time,
@@ -37,7 +36,7 @@ pub async fn export_to_csv(
 
         for row in rows.iter() {
             let anonymous = matches!(row, ExportRow::Anonymous(_));
-            let record = fields.iter().map(|field| match row.value(field, locale) {
+            let record = fields.iter().map(|field| match row.value(field) {
                 Some(ExportValue::Text(value)) => sanitize_csv_text_for_excel(&value),
                 Some(value) => value.into_text(!anonymous),
                 None => String::new(),

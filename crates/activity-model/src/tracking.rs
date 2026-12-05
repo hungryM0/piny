@@ -279,17 +279,4 @@ mod tests {
         assert!(!is_trackable_window(Some(installer)));
         assert!(is_trackable_window(Some(app)));
     }
-
-    #[test]
-    fn patina_main_and_mini_use_normal_application_tracking() {
-        for title in ["Patina", "Patina Mini"] {
-            let window = WindowTrackingCandidate::from_window_fields(
-                "Patina.exe",
-                title,
-                "Chrome_WidgetWin_1",
-                false,
-            );
-            assert!(is_trackable_window(Some(window)));
-        }
-    }
 }

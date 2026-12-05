@@ -201,7 +201,7 @@ fn to_tracking_candidate(window: &tracker::WindowInfo) -> WindowTrackingCandidat
 #[cfg(test)]
 mod failure_recovery_tests {
     use super::*;
-    use crate::data::{repositories::sessions, schema, tracking_runtime::TrackingRuntimeDataStore};
+    use crate::data::{repositories::sessions, tracking_runtime::TrackingRuntimeDataStore};
     use crate::engine::tracking::active_session::start_session_for_transition;
     use sqlx::{Executor, SqlitePool};
 
@@ -223,7 +223,7 @@ mod failure_recovery_tests {
     #[tokio::test]
     async fn failed_end_is_retried_and_failed_start_recovers_using_the_latest_window() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());
@@ -289,7 +289,7 @@ mod failure_recovery_tests {
     #[tokio::test]
     async fn recovery_reconciles_wrong_app_and_retries_title_with_privacy_policy() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());
@@ -358,14 +358,13 @@ mod failure_recovery_tests {
 #[cfg(test)]
 mod title_policy_tests {
     use super::*;
-    use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
-    use sqlx::{Executor, Row, SqlitePool};
+    use sqlx::{Row, SqlitePool};
 
     #[tokio::test]
     async fn title_policy_masks_persistence_without_changing_trackability() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
+        crate::data::sqlite_pool::prepare_pool_schema(&pool, std::path::Path::new(":memory:"))
             .await
             .unwrap();
         let data = TrackingRuntimeDataStore::new(pool.clone());

@@ -10,8 +10,6 @@ const SECTIONS: [(&str, &str); 4] = [
 
 pub struct Notes {
     release: String,
-    chinese: String,
-    english: Option<String>,
     sections: [Vec<String>; 4],
 }
 
@@ -42,7 +40,7 @@ pub fn parse(text: &str, version: &Version) -> Result<Notes> {
             continue;
         }
         if let Some((key, value)) = line.split_once(':')
-            && matches!(key, "Release" | "App note" | "App note en")
+            && key == "Release"
             && fields.insert(key, value.trim().to_owned()).is_some()
         {
             return Err(format!("Duplicate {key} in {version}").into());
@@ -80,23 +78,11 @@ pub fn parse(text: &str, version: &Version) -> Result<Notes> {
     };
     Ok(Notes {
         release: field("Release")?,
-        chinese: field("App note")?,
-        english: fields
-            .contains_key("App note en")
-            .then(|| field("App note en"))
-            .transpose()?,
         sections,
     })
 }
 
 impl Notes {
-    pub fn app(&self) -> String {
-        match &self.english {
-            Some(en) => format!("zh-CN: {}\nen-US: {en}", self.chinese),
-            None => self.chinese.clone(),
-        }
-    }
-
     pub fn public(&self, version: &Version) -> Result<String> {
         let mut text = format!("{}\n\n", self.release);
         for ((_, title), entries) in SECTIONS.iter().zip(&self.sections) {
