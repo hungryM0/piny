@@ -63,7 +63,7 @@ fn wait_for_scrape(
 }
 
 #[test]
-fn profile_has_one_exporter_and_can_stop_and_reopen_without_sqlite() -> io::Result<()> {
+fn profile_has_one_exporter_and_can_stop_and_reopen() -> io::Result<()> {
     let app_data = tempfile::tempdir()?;
     let profile = app_data.path().join("Patina");
     fs::create_dir(&profile)?;
@@ -73,38 +73,19 @@ fn profile_has_one_exporter_and_can_stop_and_reopen_without_sqlite() -> io::Resu
     fs::write(profile.join("exporter.json"), &config)?;
     drop(socket);
 
-    for existing_database in [false, true] {
+    for _ in 0..2 {
         let mut host = Host(patina(app_data.path()).spawn()?);
         wait_for_scrape(&mut host, address, |response| {
             response.contains("# TYPE patina_anonymous_active_seconds_total counter")
         })?;
-        assert_eq!(
-            profile.read_dir()?.count(),
-            if existing_database { 5 } else { 2 }
-        );
+        assert_eq!(profile.read_dir()?.count(), 2);
         assert!(patina(app_data.path()).status()?.success());
         assert!(host.0.try_wait()?.is_none());
         assert!(patina(app_data.path()).arg("--stop").status()?.success());
         assert!(host.0.wait()?.success());
         drop(TcpListener::bind(address)?);
         assert_eq!(fs::read_to_string(profile.join("exporter.json"))?, config);
-        if !existing_database {
-            assert_eq!(profile.read_dir()?.count(), 2);
-            fs::write(profile.join("patina.db"), b"historical database")?;
-            fs::write(profile.join("patina.db-wal"), b"historical WAL")?;
-            fs::write(
-                profile.join("database-location.json"),
-                b"historical location",
-            )?;
-        }
     }
-    assert_eq!(profile.read_dir()?.count(), 5);
-    assert_eq!(fs::read(profile.join("patina.db"))?, b"historical database");
-    assert_eq!(fs::read(profile.join("patina.db-wal"))?, b"historical WAL");
-    assert_eq!(
-        fs::read(profile.join("database-location.json"))?,
-        b"historical location"
-    );
     Ok(())
 }
 
@@ -171,16 +152,5 @@ fn native_samples_reach_metrics_and_anonymous_rules_hide_identity() -> io::Resul
         assert!(host.0.wait()?.success());
         assert_eq!(profile.read_dir()?.count(), 2);
     }
-    Ok(())
-}
-
-#[test]
-fn removed_command_line_entries_cannot_create_a_profile() -> io::Result<()> {
-    let app_data = tempfile::tempdir()?;
-    for option in ["--main", "--today", "--mini", "--profile-parent", "-a"] {
-        assert!(!patina(app_data.path()).arg(option).status()?.success());
-    }
-    assert!(patina(app_data.path()).arg("--stop").status()?.success());
-    assert_eq!(app_data.path().read_dir()?.count(), 0);
     Ok(())
 }

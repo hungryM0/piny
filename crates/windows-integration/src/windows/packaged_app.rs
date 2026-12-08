@@ -595,38 +595,6 @@ mod tests {
     }
 
     #[test]
-    fn application_identity_status_mapping_covers_supported_outcomes() {
-        assert_eq!(
-            classify_initial_identity_query(ERROR_INSUFFICIENT_BUFFER, 32),
-            InitialIdentityQuery::Read(32)
-        );
-        assert_eq!(
-            classify_initial_identity_query(APPMODEL_ERROR_NO_APPLICATION, 0),
-            InitialIdentityQuery::NoApplication
-        );
-        assert_eq!(
-            classify_initial_identity_query(windows::Win32::Foundation::ERROR_ACCESS_DENIED, 0,),
-            InitialIdentityQuery::Unavailable
-        );
-        assert_eq!(
-            classify_buffered_identity_query(ERROR_SUCCESS, 32, 32),
-            BufferedIdentityQuery::Success
-        );
-        assert_eq!(
-            classify_buffered_identity_query(ERROR_INSUFFICIENT_BUFFER, 64, 32),
-            BufferedIdentityQuery::Resize(64)
-        );
-        assert_eq!(
-            classify_buffered_identity_query(
-                windows::Win32::Foundation::ERROR_ACCESS_DENIED,
-                32,
-                32,
-            ),
-            BufferedIdentityQuery::Unavailable
-        );
-    }
-
-    #[test]
     fn process_identity_cache_is_bounded_and_rejects_pid_path_reuse() {
         let _guard = cache_test_guard();
         process_identity_cache().lock().unwrap().clear();

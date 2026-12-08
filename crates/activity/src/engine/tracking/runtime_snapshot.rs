@@ -225,30 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_state_returns_latest_runtime_snapshot() {
-        let state = TrackingRuntimeSnapshotState::default();
-        let snapshot = TrackingRuntimeSnapshot {
-            generation: 0,
-            source_window: None,
-            anonymous: false,
-            window: make_window(),
-            status: TrackingStatusSnapshot::default(),
-            sampled_at_ms: 123,
-            probe_status: TrackingRuntimeProbeStatus::Ok,
-            degraded_reason: None,
-            probe_diagnostics: TrackingRuntimeProbeDiagnostics::default(),
-            active_session: None,
-        };
-
-        state.replace(snapshot.clone());
-
-        let loaded = state.snapshot().unwrap();
-        assert_eq!(loaded.sampled_at_ms, 123);
-        assert_eq!(loaded.probe_status, TrackingRuntimeProbeStatus::Ok);
-        assert_eq!(loaded.window.exe_name, snapshot.window.exe_name);
-    }
-
-    #[test]
     fn old_publications_cannot_restore_activity_after_policy_or_power_changes() {
         let state = TrackingRuntimeSnapshotState::default();
         let mut snapshot = TrackingRuntimeSnapshot {

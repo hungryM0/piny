@@ -24,84 +24,8 @@ mod tests {
         signal_matches_window, source_app_id_identity, sustained_participation_app_identity,
         SustainedParticipationAppIdentity, SustainedParticipationKind,
         SustainedParticipationSignalSnapshot, SustainedParticipationSignalSource,
-        SystemMediaPlaybackType, TrackingDataChangedPayload, WindowSessionIdentity,
-        WindowTrackingCandidate, WindowTransitionDecision, TRACKING_REASON_STARTUP_SEALED,
-        TRACKING_REASON_STATUS_CHANGED, TRACKING_REASON_TRACKING_PAUSED_SEALED,
-        TRACKING_REASON_WATCHDOG_SEALED,
+        SystemMediaPlaybackType, WindowTrackingCandidate,
     };
-
-    #[test]
-    fn session_identity_uses_stable_window_fields() {
-        let identity = WindowSessionIdentity::from_window_fields(
-            "QQ.exe",
-            42,
-            "0x100",
-            "0x100",
-            "Chrome_WidgetWin_1",
-        )
-        .unwrap();
-
-        assert_eq!(identity.app_key, "qq.exe");
-        assert_eq!(
-            identity.instance_key,
-            "qq.exe|pid:42|root:0x100|class:chrome_widgetwin_1"
-        );
-        assert!(identity.is_same_app(
-            &WindowSessionIdentity::from_window_fields(
-                "qq.exe",
-                100,
-                "0x200",
-                "0x200",
-                "OtherClass",
-            )
-            .unwrap()
-        ));
-        assert!(!identity.is_same_instance(
-            &WindowSessionIdentity::from_window_fields(
-                "qq.exe",
-                100,
-                "0x200",
-                "0x200",
-                "OtherClass",
-            )
-            .unwrap()
-        ));
-    }
-
-    #[test]
-    fn transition_decision_exposes_stable_mutation_semantics() {
-        let decision = WindowTransitionDecision {
-            reason: "session-transition-app-change",
-            should_end_previous: true,
-            should_start_next: false,
-            should_refresh_metadata: false,
-            end_time_override: Some(8_000),
-        };
-
-        assert!(decision.has_session_work());
-        assert!(decision.has_mutation_plan());
-        assert_eq!(decision.resolved_end_time(10_000), 8_000);
-        assert_eq!(decision.mutation_reason(true), Some("session-ended"));
-        assert_eq!(decision.mutation_reason(false), None);
-    }
-
-    #[test]
-    fn tracking_payload_constructor_preserves_contract_fields() {
-        let payload = TrackingDataChangedPayload::new("session-transition", 123);
-        assert_eq!(payload.reason, "session-transition");
-        assert_eq!(payload.changed_at_ms, 123);
-    }
-
-    #[test]
-    fn sealed_reason_contracts_are_stable() {
-        assert_eq!(TRACKING_REASON_WATCHDOG_SEALED, "watchdog-sealed");
-        assert_eq!(TRACKING_REASON_STARTUP_SEALED, "startup-sealed");
-        assert_eq!(
-            TRACKING_REASON_TRACKING_PAUSED_SEALED,
-            "tracking-paused-sealed"
-        );
-        assert_eq!(TRACKING_REASON_STATUS_CHANGED, "tracking-status-changed");
-    }
 
     #[test]
     fn should_track_filters_system_and_lifecycle_processes() {

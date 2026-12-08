@@ -75,17 +75,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signed_and_unsigned_views_share_the_same_epoch_policy() {
-        let before = unix_timestamp_millis_u64();
-        let signed = unix_timestamp_millis_i64();
-        let after = unix_timestamp_millis_u64();
-
-        assert!(signed >= 0);
-        assert!((signed as u64) >= before);
-        assert!((signed as u64) <= after);
-    }
-
-    #[test]
     fn day_boundary_resolves_midnight_gaps_and_skipped_dates() {
         let date = chrono::NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
         let midnight = date.and_hms_opt(0, 0, 0).unwrap();

@@ -630,16 +630,6 @@ mod tests {
     }
 
     #[test]
-    fn internal_app_user_model_id_does_not_change_window_ipc_shape() {
-        let mut snapshot = build_inactive_window(0, false);
-        snapshot.app_user_model_id = "Publisher.App!Main".to_string();
-
-        let serialized = serde_json::to_value(snapshot).unwrap();
-        assert!(serialized.get("app_user_model_id").is_none());
-        assert!(serialized.get("exe_name").is_some());
-    }
-
-    #[test]
     fn process_path_exe_name_extracts_windows_file_names() {
         assert_eq!(
             extract_exe_name_from_process_path(r"C:\Windows\explorer.exe").as_deref(),

@@ -31,6 +31,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 }
 
 fn tools(root: &Path) -> Result<()> {
+    check_utf8_files(root)?;
     exporter_dependencies(root)?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
@@ -64,6 +65,38 @@ fn native(root: &Path) -> Result<()> {
             "warnings",
         ],
     )
+}
+
+fn check_utf8_files(root: &Path) -> Result<()> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                let name = entry.file_name();
+                if name != ".git" && name != "target" {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let ext = path.extension().and_then(|s| s.to_str());
+            if matches!(ext, Some("rs" | "toml" | "md" | "yml" | "yaml" | "json")) {
+                let bytes = std::fs::read(&path)?;
+                if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                    return Err(format!("{} contains a UTF-8 BOM", path.display()).into());
+                }
+                if std::str::from_utf8(&bytes).is_err() {
+                    return Err(format!("{} is not valid UTF-8", path.display()).into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn exporter_dependencies(root: &Path) -> Result<()> {

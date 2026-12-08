@@ -57,6 +57,12 @@ impl Config {
                 "exporter.json 的 listen 端口必须大于 0",
             ));
         }
+        if !(1..=3600).contains(&file.idle_timeout_secs) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "exporter.json 的 idle_timeout_secs 必须为 1 至 3600 秒",
+            ));
+        }
         Ok(Self {
             listen: file.listen,
             settings: ExporterSettings {
@@ -108,6 +114,8 @@ mod tests {
             r#"{"idle_tmeout_secs":60}"#,
             r#"{"listen":"localhost:9464"}"#,
             r#"{"listen":"127.0.0.1:0"}"#,
+            r#"{"idle_timeout_secs":0}"#,
+            r#"{"idle_timeout_secs":3601}"#,
         ] {
             fs::write(profile.path().join("exporter.json"), contents)?;
             assert!(

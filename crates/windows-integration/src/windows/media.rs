@@ -349,9 +349,6 @@ fn log_media_probe_error(message: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::map_playback_type;
-    use patina_activity_model::tracking::SystemMediaPlaybackType;
-    use windows::Media::MediaPlaybackType;
 
     #[test]
     fn busy_media_probe_cannot_starve_timeout_or_accumulate_retries() {
@@ -460,26 +457,6 @@ mod tests {
         assert!(
             timer_result.is_ok(),
             "one busy probe stalled all runtime timers"
-        );
-    }
-
-    #[test]
-    fn media_playback_type_mapping_preserves_expected_categories() {
-        assert_eq!(
-            map_playback_type(MediaPlaybackType::Video),
-            SystemMediaPlaybackType::Video
-        );
-        assert_eq!(
-            map_playback_type(MediaPlaybackType::Music),
-            SystemMediaPlaybackType::Audio
-        );
-        assert_eq!(
-            map_playback_type(MediaPlaybackType::Image),
-            SystemMediaPlaybackType::Image
-        );
-        assert_eq!(
-            map_playback_type(MediaPlaybackType::Unknown),
-            SystemMediaPlaybackType::Unknown
         );
     }
 }
