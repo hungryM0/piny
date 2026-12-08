@@ -1,20 +1,38 @@
 # Piny 协作约定
 
-Piny 是 Windows 常驻活动记录器。用 Rust 实现采样和规则，用 SQLite 保存本地活动。查询、应用管理、手动导出和备份是库能力。用户可以启用远程状态推送。
+Piny 是 Windows 活动时长统计 exporter。进程在本地采样前台窗口、空闲时长与媒体/音频持续参与信号，在内存中单调累计有效使用时长，并通过 HTTP `/metrics` 暴露 Prometheus 文本格式指标，交由远端 Prometheus 抓取与存储。**本项目不在本地 SQLite 保存任何数据。**
 
-## 找到负责模块
+## 模块职责
 
-- `apps/patina` 持有单实例和录制进程生命周期。`crates/windows-integration` 接入 Windows 前台、媒体、音频和原生探测。
-- `crates/activity` 持有追踪、应用规则、查询和本地数据操作。`crates/activity-model` 定义共享领域类型。`crates/storage` 持有 SQLite 连接、schema、路径和文件切换。
-- 手动导出的 Markdown 文案在 `crates/activity/src/data/export/markdown_exporter.rs`。`xtask` 和 `.github/workflows` 持有检查与发布流程。`packaging/windows` 持有 NSIS 安装器。
-- 查阅[产品边界](docs/product.md)、[系统架构](docs/architecture.md)、[工程验证](docs/quality.md)和[发布约定](docs/release.md)。修改远程推送时同步核对[协议](docs/examples/remote-status-protocol.md)和 Worker 示例。
+- `apps/patina`：唯一应用二进制（`patina.exe`）。负责单实例锁、电源/锁屏与 `--stop` 生命周期管理（`src/lifecycle.rs`）、配置加载（`src/config.rs`）及 Prometheus HTTP 服务端（`src/http.rs`）。
+- `crates/activity`：采样调度、持续参与判定与内存指标记账（`exporter`、`window_polling`、`sustained_participation`、`runtime_snapshot`）。
+- `crates/activity-model`：纯领域规则与契约（`tracking`：可追踪窗口过滤、应用别名归一化、持续参与判定模型）。
+- `crates/windows-integration`：Windows 前台窗口、打包应用识别、系统媒体/音频信号与受限原生探测子进程（`native_probe`）。
+- `packaging/windows`：Windows 可执行文件资源脚本（供 `apps/patina/build.rs` 嵌入）。
+- `xtask` 与 `.github/workflows/verify.yml`：依赖边界校验、格式化/测试/Clippy 检查与安全审计。
+
+## 核心约束
+
+- **禁止本地数据库与 GUI 依赖**：任何工作区 crate 均不得引入 `sqlx`、`libsqlite3-sys`、`rusqlite`、`patina-storage`、`gpui*`、`tauri*` 等依赖（由 `cargo xtask check tools` 强制检查）。
+- **配置与运行契约**：配置文件位于 `%APPDATA%\Patina\exporter.json`，仅接受 `listen`（默认 `127.0.0.1:9464`，端口须大于 0）、`idle_timeout_secs`（默认 `900`，范围 `1..=3600`）与 `anonymous_apps`（可执行文件名数组）。配置缺失时回退默认值，不主动写盘。
+- **HTTP 与指标契约**：仅响应 `GET`/`HEAD /metrics`（`text/plain; version=0.0.4; charset=utf-8`），暴露 `patina_app_active_seconds_total`、`patina_anonymous_active_seconds_total`、`patina_other_app_active_seconds_total`、`patina_activity_state` 与 `patina_last_successful_sample_timestamp_seconds`。
+- **统计与隐私边界**：所有累计时长 counter 必须单调不减；采样中断、锁屏或休眠不得跨间隙补记时长；命中 `anonymous_apps` 的应用身份不得出现在任何指标标签中，窗口标题与本地文件路径不得暴露到指标输出。
 
 ## 改动与验证
 
-先看 `git status`、调用入口及相关测试。保留用户改动。从负责模块修改行为，复用现有接口。校验文件、网络和持久化边界，在写入时保护事务和失败恢复。保护现有具名与匿名活动。用临时库测试清理、恢复和 schema 改动。
+改动前先查看 `git status`、调用入口和相关测试，保留用户未提交的改动。在仓库根目录使用 `rust-toolchain.toml` 固定的工具链运行 Cargo：
 
-从仓库根目录运行 Cargo，使用 `rust-toolchain.toml` 固定的工具链。定向验证可用 `cargo test --locked -p patina-activity`，跨模块改动用 `cargo test --locked --workspace`。Windows 原生检查用 `cargo xtask check native`，仓库工具检查用 `cargo xtask check tools`。文档改动用 `cargo xtask docs check`。以实际运行的检查和退出状态报告证据。
+- 采样与记账：`cargo test --locked -p patina-activity`
+- 宿主、HTTP 与生命周期：`cargo test --locked -p patina`
+- 跨模块全量测试：`cargo test --locked --workspace`
+- 依赖边界与工具检查：`cargo xtask check tools`
+- 完整格式、测试与静态检查：`cargo xtask check native`
 
-用户可见文案使用简体中文。用 UTF-8 编辑中文文件，相对链接从文档所在目录解析。对外引用上游维护者时用 `Ceceliaee`。保留 Git 历史。没有本任务的明确授权时，禁止提交、推送、发布、修改 GitHub 事项或执行不可逆数据操作。
+以实际执行的命令和退出状态报告验证证据。
 
-答复先给结论，再给证据。区分观察、推断和待核实项。
+## 协作规范
+
+- 用户可见文案与错误提示使用简体中文，文件统一采用 UTF-8 编码。
+- 对外引用上游维护者时使用 `Ceceliaee`。
+- 未经明确授权，不执行 `git commit`、`git push`、发布或不可逆操作。
+- 答复先给结论，再给证据，明确区分已观察事实、推断与待核实项。

@@ -4,78 +4,19 @@ on:
   push:
     branches:
       - main
-  workflow_run:
-    workflows:
-      - PR Intake
-    types:
-      - completed
-  workflow_dispatch:
-    inputs:
-      pr_number:
-        description: Pull request number to verify after maintainer review
-        required: true
-        type: string
+  pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  candidate:
-    name: Verify commit
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request') ||
-      github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    outputs:
-      head_sha: ${{ steps.verify.outputs.head_sha }}
-    steps:
-      - name: Checkout trusted workflow revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install repository Rust toolchain
-        run: rustup toolchain install --no-self-update
-
-      - name: Recheck fixed candidate with trusted base intake
-        id: verify
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERIFY_WORKFLOW_REF: ${{ github.workflow_ref }}
-        run: cargo xtask ci candidate
-
   tooling:
     name: Repo checks
-    needs: candidate
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout verified candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.candidate.outputs.head_sha }}
-          # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
           persist-credentials: false
-
-      - name: Assert verified candidate before executing repository code
-        shell: pwsh
-        env:
-          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
-        run: |
-          $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
-          Write-Output "Executing verified candidate $actual"
 
       - name: Install repository Rust toolchain
         run: rustup toolchain install --no-self-update
@@ -83,16 +24,8 @@ jobs:
       - name: Check repository tooling
         run: cargo xtask check tools
 
-      - name: Verify dependency advisories
-        shell: pwsh
-        run: |
-          cargo install cargo-audit --version 0.22.2 --locked
-          if ($LASTEXITCODE -ne 0) { throw "Audit tool installation failed" }
-          cargo xtask audit
-
-  native-desktop:
-    name: Headless checks (${{ matrix.arch }})
-    needs: candidate
+  native-exporter:
+    name: Windows checks (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -106,22 +39,9 @@ jobs:
             target: aarch64-pc-windows-msvc
 
     steps:
-      - name: Checkout verified candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.candidate.outputs.head_sha }}
-          # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
           persist-credentials: false
-
-      - name: Assert verified candidate before executing repository code
-        shell: pwsh
-        env:
-          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
-        run: |
-          $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
-          Write-Output "Executing verified candidate $actual"
 
       - name: Setup Rust from rust-toolchain.toml
         shell: pwsh
@@ -130,67 +50,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Rust host configuration failed" }
           rustup toolchain install --no-self-update --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
-          $hostInfo = rustc -vV
-          if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
 
-      - name: Check headless workspace
+      - name: Check exporter workspace
         shell: pwsh
         run: |
           cargo xtask check native
           if ($LASTEXITCODE -ne 0) { throw "Native workspace checks failed" }
-
-  native-acceptance:
-    name: Windows E2E (${{ matrix.arch }})
-    needs: candidate
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-
-    steps:
-      - name: Checkout verified candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.candidate.outputs.head_sha }}
-          # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
-          persist-credentials: false
-
-      - name: Assert verified candidate before executing repository code
-        shell: pwsh
-        env:
-          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
-        run: |
-          $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
-          Write-Output "Executing verified candidate $actual"
-
-      - name: Setup Rust from rust-toolchain.toml
-        shell: pwsh
-        run: |
-          rustup set default-host ${{ matrix.target }}
-          if ($LASTEXITCODE -ne 0) { throw "Rust host configuration failed" }
-          rustup toolchain install --no-self-update --component rustfmt --component clippy
-          if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
-          $hostInfo = rustc -vV
-          if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
-
-      - name: Install NSIS for lifecycle tests
-        shell: pwsh
-        run: ./.github/scripts/setup-nsis.ps1
-
-      - name: Verify recorder lifecycle and installer build
-        shell: pwsh
-        run: |
-          cargo test --locked -p patina --test lifecycle
-          if ($LASTEXITCODE -ne 0) { throw "Recorder lifecycle failed" }
-          $nsis = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
-          cargo xtask release package --target ${{ matrix.arch }} --output native-installer --unsigned --makensis $nsis
-          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }

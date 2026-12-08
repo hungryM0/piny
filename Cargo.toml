@@ -1,7 +1,6 @@
 [workspace]
-members = ["xtask", "apps/patina", "crates/activity", "crates/activity-model", "crates/storage", "crates/windows-integration"]
+members = ["xtask", "apps/patina", "crates/activity", "crates/activity-model", "crates/windows-integration"]
 default-members = ["xtask"]
-exclude = ["examples/remote-status-bridge-worker"]
 resolver = "3"
 
 [workspace.package]
@@ -9,7 +8,6 @@ version = "2.0.3"
 
 [workspace.dependencies]
 embed-resource = "3.0.12"
-sqlx = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c", default-features = false, features = ["sqlite", "runtime-tokio", "derive"] }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -31,8 +31,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 }
 
 fn tools(root: &Path) -> Result<()> {
-    desktop_dependencies(root)?;
-    super::docs::run(root, false)?;
+    exporter_dependencies(root)?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
         root,
@@ -46,22 +45,7 @@ fn tools(root: &Path) -> Result<()> {
             "-D",
             "warnings",
         ],
-    )?;
-    let worker = root.join("examples/remote-status-bridge-worker");
-    cargo(&worker, &["test", "--locked"])?;
-    cargo(&worker, &["fmt", "--all", "--", "--check"])?;
-    cargo(
-        &worker,
-        &[
-            "build",
-            "--locked",
-            "--workspace",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ],
-    )?;
-    Ok(())
+    )
 }
 
 fn native(root: &Path) -> Result<()> {
@@ -82,7 +66,7 @@ fn native(root: &Path) -> Result<()> {
     )
 }
 
-fn desktop_dependencies(root: &Path) -> Result<()> {
+fn exporter_dependencies(root: &Path) -> Result<()> {
     let metadata = Command::new(env!("CARGO"))
         .current_dir(root)
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -92,9 +76,14 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
             .into_owned()
             .into());
     }
-    check_desktop_binaries(&metadata.stdout)?;
+    check_app_binaries(&metadata.stdout)?;
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
-        for package in ["patina", "patina-activity", "patina-windows-integration"] {
+        for package in [
+            "patina",
+            "patina-activity",
+            "patina-activity-model",
+            "patina-windows-integration",
+        ] {
             let output = Command::new(env!("CARGO"))
                 .current_dir(root)
                 .args([
@@ -134,8 +123,11 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
         let manifest: toml::Value = toml::from_str(&std::fs::read_to_string(root.join(lock))?)?;
         for package in manifest["package"].as_array().ok_or("invalid Cargo.lock")? {
             let name = package["name"].as_str().ok_or("missing package name")?;
-            if name.contains("tauri") {
-                return Err(format!("{lock} resolves {name}").into());
+            if name.contains("tauri")
+                || name.starts_with("sqlx")
+                || matches!(name, "patina-storage" | "libsqlite3-sys" | "rusqlite")
+            {
+                return Err(format!("{lock} resolves forbidden package {name}").into());
             }
         }
     }
@@ -145,15 +137,15 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
 fn forbidden_dependency(package: &str, name: &str) -> bool {
     let gui = matches!(name, "patina-ui" | "quietpro") || name.starts_with("gpui");
     let storage = name.starts_with("sqlx")
-        || matches!(
-            name,
-            "patina-activity" | "patina-storage" | "libsqlite3-sys"
-        );
+        || matches!(name, "patina-storage" | "libsqlite3-sys" | "rusqlite");
     let engine = matches!(name, "wasmi" | "wasmtime" | "wasmer");
-    name.contains("tauri") || gui || package == "patina-windows-integration" && (storage || engine)
+    name.contains("tauri")
+        || gui
+        || storage
+        || package == "patina-windows-integration" && (engine || name == "patina-activity")
 }
 
-fn check_desktop_binaries(metadata: &[u8]) -> Result<()> {
+fn check_app_binaries(metadata: &[u8]) -> Result<()> {
     #[derive(Deserialize)]
     struct Workspace {
         workspace_root: PathBuf,
@@ -183,7 +175,7 @@ fn check_desktop_binaries(metadata: &[u8]) -> Result<()> {
         }
     }
     if binaries != [("patina", "patina")] {
-        return Err(format!("Expected the patina desktop binary, found {binaries:?}").into());
+        return Err(format!("Expected the patina exporter binary, found {binaries:?}").into());
     }
     Ok(())
 }
@@ -193,7 +185,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_inventory_counts_binary_targets_and_excludes_examples_and_tools() {
+    fn app_inventory_counts_binary_targets_and_excludes_tools() {
         let mut workspace = serde_json::json!({"workspace_root": "/repo", "packages": [
             {"name":"patina","manifest_path":"/repo/apps/patina/Cargo.toml","targets":[
                 {"name":"patina","kind":["lib"]}, {"name":"patina","kind":["bin"]},
@@ -203,16 +195,21 @@ mod tests {
             {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","targets":[
                 {"name":"xtask","kind":["bin"]}]}
         ]});
-        assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_ok());
+        assert!(check_app_binaries(&serde_json::to_vec(&workspace).unwrap()).is_ok());
         workspace["packages"][1]["targets"][0]["kind"] = serde_json::json!(["bin"]);
-        assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_err());
+        assert!(check_app_binaries(&serde_json::to_vec(&workspace).unwrap()).is_err());
     }
 
     #[test]
     fn role_libraries_keep_their_dependency_boundaries() {
         assert!(forbidden_dependency("patina", "gpui-kit"));
-        assert!(!forbidden_dependency("patina-activity", "sqlx-core"));
-        for name in ["sqlx-core", "patina-activity", "wasmtime"] {
+        assert!(!forbidden_dependency("patina", "patina-activity"));
+        for pkg in ["patina", "patina-activity", "patina-windows-integration"] {
+            for name in ["sqlx-core", "patina-storage", "libsqlite3-sys", "rusqlite"] {
+                assert!(forbidden_dependency(pkg, name));
+            }
+        }
+        for name in ["patina-activity", "wasmtime"] {
             assert!(forbidden_dependency("patina-windows-integration", name));
         }
         for name in ["patina-ui", "gpui-kit"] {

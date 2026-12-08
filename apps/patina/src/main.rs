@@ -1,14 +1,16 @@
 #![windows_subsystem = "windows"]
 
+mod config;
+mod http;
 mod lifecycle;
 
-use patina_activity::{ActivityBridges, ActivityMaintenance, Recorder, RecordingSignals};
+use http::MetricsServer;
+use patina_activity::exporter::Exporter;
 use std::{
     fs::{self, File},
     io,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
@@ -60,28 +62,28 @@ fn run(profile: &Path) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let stop = lifecycle::StopEvent::create(&profile)?;
-    let database = patina_activity::prepare_database_for_startup(&profile)?;
+    let config::Config { listen, settings } = config::Config::load(&profile)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let pool = runtime.block_on(patina_activity::open_database(&database))?;
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        runtime.block_on(patina_activity::ensure_machine_id(&pool))?;
-        let preferences = runtime.block_on(patina_activity::load_app_preferences(pool.clone()))?;
-        let signals = RecordingSignals::new(|| {});
-        let recorder = Recorder::start(&runtime, pool.clone(), signals.clone())?;
-        let bridges = Arc::new(ActivityBridges::new(pool.clone(), signals));
-        let mut maintenance =
-            ActivityMaintenance::start(&runtime, pool.clone(), bridges, &preferences);
-        let result = lifecycle::run(stop, recorder.control());
-        let maintenance_result = maintenance.shutdown();
-        let recording_result = recorder.shutdown();
-        result?;
-        maintenance_result?;
-        recording_result?;
-        Ok(())
-    })();
-    runtime.block_on(pool.close());
-    result
+    let exporter = Exporter::start(&runtime, settings)?;
+    let control = exporter.control();
+    let server = match MetricsServer::start(&runtime, listen, move || control.snapshot()) {
+        Ok(server) => server,
+        Err(error) => {
+            let context = format!("无法监听指标地址 {listen}。{error}");
+            return match exporter.shutdown() {
+                Ok(()) => Err(context.into()),
+                Err(shutdown_error) => Err(format!("{context}。{shutdown_error}").into()),
+            };
+        }
+    };
+    let result = lifecycle::run(stop, exporter.control());
+    let server_result = server.shutdown();
+    let exporter_result = exporter.shutdown();
+    result?;
+    server_result?;
+    exporter_result?;
+    Ok(())
 }

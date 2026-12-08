@@ -1,4 +1,4 @@
-use patina_activity::RecordingControl;
+use patina_activity::exporter::ExporterControl;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
@@ -35,7 +35,7 @@ use windows::{
 };
 
 thread_local! {
-    static RECORDER: RefCell<Option<RecordingControl>> = const { RefCell::new(None) };
+    static EXPORTER: RefCell<Option<ExporterControl>> = const { RefCell::new(None) };
 }
 
 pub(super) struct StopEvent(OwnedHandle);
@@ -81,7 +81,7 @@ pub(super) fn stop(profile: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn run(stop: StopEvent, recorder: RecordingControl) -> io::Result<()> {
+pub(super) fn run(stop: StopEvent, exporter: ExporterControl) -> io::Result<()> {
     let instance = unsafe { GetModuleHandleW(None)? }.into();
     let class = w!("Patina.Background");
     let window_class = WNDCLASSW {
@@ -112,9 +112,9 @@ pub(super) fn run(stop: StopEvent, recorder: RecordingControl) -> io::Result<()>
         };
         let result = (|| {
             unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)? };
-            RECORDER.with(|current| current.replace(Some(recorder)));
+            EXPORTER.with(|current| current.replace(Some(exporter)));
             let result = wait(&stop);
-            RECORDER.with(|current| current.take());
+            EXPORTER.with(|current| current.take());
             unsafe {
                 let _ = WTSUnRegisterSessionNotification(hwnd);
             }
@@ -167,9 +167,9 @@ unsafe extern "system" fn dispatch(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
         _ => None,
     };
     if let Some(event) = event {
-        RECORDER.with(|current| {
-            if let Some(recorder) = current.borrow().as_ref() {
-                recorder.power(event);
+        EXPORTER.with(|current| {
+            if let Some(exporter) = current.borrow().as_ref() {
+                exporter.power(event);
             }
         });
         return LRESULT(1);

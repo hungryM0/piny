@@ -8,9 +8,12 @@ publish = false
 embed-resource.workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 patina-windows-integration = { path = "../../crates/windows-integration" }
 patina-activity = { path = "../../crates/activity" }
+httparse = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sha2 = "0.10"
 windows = { version = "0.62.2", features = [
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security",
