@@ -74,8 +74,6 @@ pub(super) fn verify_lifecycle() {
         "AUDIO_LIFECYCLE manager reused; real new silent session notification and stop observed"
     );
 
-    // Exercise the callback's actual bounded channel and the caller's invalidation,
-    // using owned references to this fixture's session rather than synthetic PIDs.
     let notification = probe.endpoint.as_ref().unwrap().notification.clone();
     let session = probe.endpoint.as_ref().unwrap().sessions[&identity]
         .cast::<IAudioSessionControl>()
@@ -111,8 +109,6 @@ pub(super) fn verify_lifecycle() {
     assert!(!probe.device_changed.load(Ordering::Acquire));
     println!("AUDIO_LIFECYCLE device notification invalidated retained manager");
 
-    // Select another already-active endpoint only inside this probe. The Windows
-    // default device and the user's playback applications are never changed.
     let devices = unsafe {
         probe
             .devices

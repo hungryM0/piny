@@ -283,8 +283,6 @@ fn resolve_shell_value(
 }
 
 fn request_shell_value(app_user_model_id: &str, kind: ShellPresentationKind) -> Option<String> {
-    // This runs inside the one-shot Shell helper. Keep the COM call on this STA so
-    // the parent's deadline kills the actual work, not merely its waiter.
     #[cfg(test)]
     resource_tests::mark("before-com");
     let apartment = ComApartmentGuard::initialize()?;

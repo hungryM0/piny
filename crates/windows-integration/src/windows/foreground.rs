@@ -91,7 +91,6 @@ pub fn get_active_window() -> Result<WindowInfo, String> {
 
 pub(super) fn get_active_window_native() -> WindowInfo {
     unsafe {
-        // AFK detection uses the configured threshold from the tracking runtime.
         let mut last_input = LASTINPUTINFO {
             cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
             dwTime: 0,

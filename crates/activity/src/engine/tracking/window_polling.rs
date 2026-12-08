@@ -371,9 +371,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
-    // Blocking sleeps below are the simulated foreground probes: they must
-    // outlive the configured timeout to exercise fallback behavior. Test
-    // coordination itself waits on observable probe state rather than sleeps.
     async fn wait_for_probe_state(
         state: &ForegroundProbeState,
         predicate: impl Fn(&ForegroundProbeInner) -> bool,

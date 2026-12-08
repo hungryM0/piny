@@ -30,8 +30,6 @@ impl SignalSampling {
         let mut paused = self.paused.clone();
         loop {
             if !*paused.borrow_and_update() {
-                // The watch version distinguishes two active periods even if a
-                // pause and resume both occurred during the same native call.
                 let sampled = paused.clone();
                 probe().await;
                 *self

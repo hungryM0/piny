@@ -16,8 +16,6 @@ pub(super) fn verify_diagnostic_admission(executable: &std::path::Path) -> Resul
         diagnostics()
     });
     observing.recv_timeout(Duration::from_secs(10)).unwrap();
-    // The helper is already running. Exercise ordinary admission while the
-    // diagnostic observer is paused at the actual process-exit check.
     let response: Result<u64, _> = call(kind, RequestBody::Test(TestAction::Echo(2)));
     resume.send(()).unwrap();
     observer.join().unwrap();

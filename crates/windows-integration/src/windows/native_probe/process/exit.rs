@@ -14,7 +14,6 @@ struct ExitState {
     termination_requested: bool,
 }
 
-// The retained process handle identifies one generation even after its PID is reused.
 pub(in super::super) struct ExitObserver {
     pub(super) child: Child,
     kind: ProbeKind,
@@ -92,7 +91,6 @@ impl ExitObserver {
                     .unwrap_or_else(|error| error.into_inner())
                     .read_after_exit(self.child.id()),
             });
-            // Drop the sole sender so an idle IO owner can release its pipes.
             self.close_requests();
         }
         self.publish(&mut state, false);

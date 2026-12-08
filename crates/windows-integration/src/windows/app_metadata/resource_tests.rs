@@ -1,4 +1,3 @@
-//! Real Shell resource experiment; opt in because it depends on installed apps.
 use super::*;
 use crate::windows::{handles::release_checks, resource::current_process_resource_snapshot};
 use std::cell::{Cell, RefCell};
@@ -119,8 +118,6 @@ fn shell_icon_resource_boundaries() {
                 );
             }
         }
-        // Pace native calls so system callbacks can run; this is a workload,
-        // not a substitute for waiting for a test state.
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(
@@ -158,7 +155,6 @@ fn pump_messages() {
         DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
     };
     let mut message = MSG::default();
-    // Bound only this test loop; the process deadline remains external.
     for _ in 0..64 {
         if !unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
             break;

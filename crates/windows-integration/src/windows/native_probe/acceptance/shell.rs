@@ -61,8 +61,6 @@ pub(super) fn verify_exception_context(executable: &std::path::Path) -> Result<(
             serde_json::to_string(&exit).unwrap()
         );
     }
-    // A faulting OS query/filter may stall after publishing context. The
-    // ordinary deadline then terminates the child, but must retain that fault.
     let mut stalled = Lane::default();
     let result: Result<bool, _> = stalled.call(
         executable,
@@ -143,7 +141,6 @@ pub(super) fn verify_shell_lifetime(executable: &std::path::Path) -> Result<(), 
             assert!(resource["gdi_objects"].as_u64().unwrap() <= 4);
         }
     }
-    // The normal string cache must suppress a second native Shell process.
     for iteration in 0..2 {
         let value: Option<String> = lane.call(
             executable,

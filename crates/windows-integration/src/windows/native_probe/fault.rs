@@ -1,5 +1,3 @@
-//! A preallocated, process-lifetime exception record. The parent formats it only
-//! after the owned child has exited; the faulting thread never writes JSON/files.
 use super::super::handles::OwnedHandle;
 use serde::{Deserialize, Serialize};
 use std::cell::UnsafeCell;
@@ -77,8 +75,6 @@ pub(super) struct FaultSlot {
     view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
-// Ownership moves with ProbeProcess. The only concurrent writer is the child;
-// published record bytes are read after its retained process handle signals exit.
 unsafe impl Send for FaultSlot {}
 
 impl FaultSlot {
@@ -138,14 +134,10 @@ impl FaultSlot {
         )?;
         ACTIVE.store(slot.view.Value.cast(), Ordering::Release);
         unsafe {
-            // Process-local only. Do not block an isolated helper on an error UI.
             let previous = SetErrorMode(SEM_NOGPFAULTERRORBOX);
             SetErrorMode(previous | SEM_NOGPFAULTERRORBOX);
             SetUnhandledExceptionFilter(Some(record_exception));
         }
-        // The filter can run on any native thread through ExitProcess. Keep
-        // exactly one mapping until the OS tears down this helper; unmapping it
-        // on the pipe thread could race a fault on a Shell/COM worker thread.
         std::mem::forget(slot);
         Ok(())
     }
@@ -252,8 +244,6 @@ unsafe extern "system" fn record_exception(pointers: *const EXCEPTION_POINTERS) 
         record.pc = context.Pc;
         record.sp = context.Sp;
     }
-    // Publish essential facts before optional image queries. A secondary fault
-    // or stalled OS query must not erase the original exception record.
     slot.state.store(2, Ordering::Release);
     let mut memory = MEMORY_BASIC_INFORMATION::default();
     if unsafe {
@@ -278,7 +268,6 @@ unsafe extern "system" fn record_exception(pointers: *const EXCEPTION_POINTERS) 
     while STALL_AFTER_RECORD.load(Ordering::Relaxed) {
         std::hint::spin_loop();
     }
-    // Never consume the exception, pretend recovery, or change the exit status.
     EXCEPTION_CONTINUE_SEARCH
 }
 
@@ -294,8 +283,6 @@ pub(super) fn access_violation() -> ! {
         LibraryLoader::{GetModuleHandleW, GetProcAddress},
         Memory::{VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_NOACCESS},
     };
-    // Invoke a native routine on an owned inaccessible page. This exercises a
-    // real SEH access violation without Rust dereferencing an invalid pointer.
     let page = unsafe { VirtualAlloc(None, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS) };
     assert!(!page.is_null());
     let copy = unsafe {

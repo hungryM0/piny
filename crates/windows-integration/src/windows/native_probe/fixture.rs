@@ -1,4 +1,3 @@
-//! Bounded debug-only platform input for isolated full-tracker fault acceptance.
 use super::protocol::{ProbeKind, RequestBody, TestAction};
 use super::{ForegroundResponse, WindowInfo};
 use serde::Deserialize;

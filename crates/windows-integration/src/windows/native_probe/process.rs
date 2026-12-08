@@ -35,8 +35,6 @@ pub(super) struct ProbeProcess {
 impl ProbeProcess {
     pub(super) fn start(executable: &Path, kind: ProbeKind) -> Result<Self, String> {
         let mut process = Self::spawn_owned(executable, kind)?;
-        // Even partial initialization stays owned by the lane. Its ordinary
-        // bounded stop path must confirm exit before a replacement is allowed.
         process.startup_error = process.initialize().err();
         if process.startup_error.is_some() {
             let observer = Arc::get_mut(&mut process.observer).unwrap();
@@ -225,8 +223,6 @@ pub(super) fn verify_partial_startup(executable: &Path) -> Result<(), String> {
     for invalid_job in [true, false] {
         let mut process = ProbeProcess::spawn_owned(executable, ProbeKind::Name)?;
         if invalid_job {
-            // A real owned file handle is invalid for AssignProcessToJobObject.
-            // This exercises the fallback without fabricating or double-closing a HANDLE.
             process.job = std::fs::File::open(executable)
                 .map_err(|error| error.to_string())?
                 .into();
@@ -274,7 +270,5 @@ impl Drop for ProbeProcess {
             let _ = TerminateProcess(HANDLE(self.observer.child.as_raw_handle()), 1);
         }
         self.observer.unregister();
-        // Job ownership closes even if the OS could not confirm termination.
-        // The lane retains an unconfirmed process instead of spawning another.
     }
 }

@@ -38,8 +38,6 @@ fn run(kind: ProbeKind) -> Result<(), String> {
     let mut audio_probe = None;
     let mut media_probe = None;
     loop {
-        // The parent assigns this process to its kill-on-close Job before sending
-        // the first frame. No platform call or application bootstrap precedes it.
         if input
             .fill_buf()
             .map_err(|_| "probe input unreadable")?
@@ -64,9 +62,6 @@ fn run(kind: ProbeKind) -> Result<(), String> {
         }
         last_id = request.id;
         super::fault::phase(last_id, 2);
-        // WASAPI may retain internal callbacks between queries. Keep the worker's
-        // MTA alive until its pipe loop exits instead of tearing it down per poll.
-        // Initialization follows the first validated frame, after Job assignment.
         if kind == ProbeKind::Audio && audio_apartment.is_none() {
             audio_apartment = Some(audio::ComGuard::initialize()?);
         }
@@ -256,8 +251,6 @@ fn execute(
                     body: RequestBody::Test(protocol::TestAction::Busy),
                 })?;
                 let pid = child.id();
-                // This debug-only fault leaves ownership to the OS. The test
-                // crashes this parent and checks kill-on-close before cleanup.
                 std::mem::forget(child);
                 encode(pid)
             }

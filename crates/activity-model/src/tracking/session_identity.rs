@@ -93,10 +93,6 @@ fn resolve_lifecycle_app_override_owner(stem: &str) -> Option<String> {
     None
 }
 
-/// Resolves the persisted app-override identity used by both the frontend and
-/// the native sampling loop. The allowlist intentionally mirrors the narrow
-/// derived-component owner contract in the application rules;
-/// a generic suffix is never enough to merge an unknown executable.
 pub fn resolve_app_override_executable(exe_name: &str) -> Option<String> {
     let trimmed = exe_name.trim().trim_matches('"');
     if trimmed.is_empty() {

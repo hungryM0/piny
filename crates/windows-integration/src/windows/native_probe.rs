@@ -87,7 +87,6 @@ pub struct NativeProbeExit {
     pub process_id: u32,
     pub code: u32,
     pub observed_at_ms: u64,
-    // Strings preserve Windows' 100 ns identity without JSON number rounding.
     pub created_filetime: Option<String>,
     pub exited_filetime: Option<String>,
     pub termination_requested: bool,
@@ -97,8 +96,6 @@ pub struct NativeProbeExit {
 
 impl NativeProbeExit {
     fn is_abnormal(&self) -> bool {
-        // Cleanup may race an already-recorded exception. A later termination
-        // request must not erase the native fault that preceded it.
         self.fault.is_some() || (self.code != 0 && !self.termination_requested)
     }
 }
@@ -269,9 +266,6 @@ impl Lane {
         body: RequestBody,
         budget: Duration,
     ) -> Result<serde_json::Value, String> {
-        // An idle child may have exited since its last response. Reap that
-        // generation before sending the new request; never retry an in-flight
-        // request whose native side effects are unknown.
         if let Some(process) = self.process.as_mut() {
             if process.observe_exit()? {
                 if !process.stop(CLEANUP_BUDGET) {
@@ -312,8 +306,6 @@ impl Lane {
             return Err("probe response identity invalid".into());
         }
         if kind == ProbeKind::Shell {
-            // A Shell result is provisional until the native process and pipe
-            // owner have exited. Internal COM workers never survive this call.
             let process = self.process.as_mut().ok_or("probe unavailable")?;
             if !process.finish(Duration::from_millis(250)) {
                 return Err("probe normal exit unconfirmed".into());
@@ -368,9 +360,6 @@ fn lanes() -> &'static [Mutex<Lane>; 6] {
 
 fn call<T: DeserializeOwned>(kind: ProbeKind, body: RequestBody) -> Result<T, String> {
     let executable = std::env::current_exe().map_err(|_| "probe executable unavailable")?;
-    // Name/icon callers already run in bounded blocking slots. Serialize those
-    // slots within their own lane so ordinary overlap is not negative-cached as
-    // missing metadata. Required facts never queue behind optional work.
     let stats = &counters()[kind as usize];
     let lane = &lanes()[kind as usize];
     let mut lane = if matches!(kind, ProbeKind::Name | ProbeKind::Icon) {
@@ -494,8 +483,6 @@ pub fn shutdown() {
             }
         }
     }
-    // A busy lane remains owned by this process; closing its Job at process exit
-    // also terminates the child. It never inherits the Job ownership handle.
 }
 
 #[cfg(test)]

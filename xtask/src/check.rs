@@ -1,3 +1,4 @@
+use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, strip_shebang, tokenize};
 use serde::Deserialize;
 use std::{
     error::Error,
@@ -31,7 +32,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 }
 
 fn tools(root: &Path) -> Result<()> {
-    check_utf8_files(root)?;
+    check_source_files(root)?;
     exporter_dependencies(root)?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
@@ -67,7 +68,7 @@ fn native(root: &Path) -> Result<()> {
     )
 }
 
-fn check_utf8_files(root: &Path) -> Result<()> {
+fn check_source_files(root: &Path) -> Result<()> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir)? {
@@ -85,18 +86,67 @@ fn check_utf8_files(root: &Path) -> Result<()> {
                 continue;
             }
             let ext = path.extension().and_then(|s| s.to_str());
-            if matches!(ext, Some("rs" | "toml" | "md" | "yml" | "yaml" | "json")) {
+            if matches!(
+                ext,
+                Some("rs" | "rc" | "toml" | "md" | "yml" | "yaml" | "json")
+            ) {
                 let bytes = std::fs::read(&path)?;
                 if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
                     return Err(format!("{} contains a UTF-8 BOM", path.display()).into());
                 }
-                if std::str::from_utf8(&bytes).is_err() {
-                    return Err(format!("{} is not valid UTF-8", path.display()).into());
+                let source = std::str::from_utf8(&bytes)
+                    .map_err(|err| format!("{} is not valid UTF-8: {err}", path.display()))?;
+                let comment = match ext {
+                    Some("rs") => rust_comment_offset(source),
+                    Some("rc") => resource_comment_offset(source),
+                    _ => None,
+                };
+                if let Some(offset) = comment {
+                    let prefix = &source[..offset];
+                    let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+                    let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+                    let relative = path.strip_prefix(root)?;
+                    return Err(
+                        format!("{}:{line}:{column}: 禁止代码注释", relative.display()).into(),
+                    );
                 }
             }
         }
     }
     Ok(())
+}
+
+fn rust_comment_offset(source: &str) -> Option<usize> {
+    let mut offset = strip_shebang(source).unwrap_or(0);
+    for token in tokenize(&source[offset..], FrontmatterAllowed::Yes) {
+        if matches!(
+            token.kind,
+            TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
+        ) {
+            return Some(offset);
+        }
+        offset += token.len as usize;
+    }
+    None
+}
+
+fn resource_comment_offset(source: &str) -> Option<usize> {
+    let mut bytes = source.bytes().enumerate().peekable();
+    let mut quote = None;
+    while let Some((offset, byte)) = bytes.next() {
+        match (quote, byte) {
+            (Some(_), b'\\') => {
+                bytes.next();
+            }
+            (Some(delimiter), byte) if byte == delimiter => quote = None,
+            (None, b'"' | b'\'') => quote = Some(byte),
+            (None, b'/') if matches!(bytes.peek(), Some((_, b'/' | b'*'))) => {
+                return Some(offset);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn exporter_dependencies(root: &Path) -> Result<()> {
@@ -216,6 +266,33 @@ fn check_app_binaries(metadata: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_comments_are_detected_outside_literals() {
+        let code = r###"fn f<'a>() {
+    let _ = ("https://example.test", b"/*", r#"//"#, cr#"/*"#, '/', b'/');
+}"###;
+        assert_eq!(rust_comment_offset(code), None);
+        for comment in [
+            "// line",
+            "/// docs",
+            "//! module docs",
+            "/* outer /* nested */ */",
+        ] {
+            let source = format!("{code} {comment}");
+            assert_eq!(rust_comment_offset(&source), Some(code.len() + 1));
+        }
+    }
+
+    #[test]
+    fn resource_comments_are_detected_outside_literals() {
+        let code = r#"VALUE "文字", "https://example.test/\"/*""#;
+        assert_eq!(resource_comment_offset(code), None);
+        for comment in ["// line", "/* block */"] {
+            let source = format!("{code} {comment}");
+            assert_eq!(resource_comment_offset(&source), Some(code.len() + 1));
+        }
+    }
 
     #[test]
     fn app_inventory_counts_binary_targets_and_excludes_tools() {

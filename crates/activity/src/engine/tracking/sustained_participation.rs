@@ -40,10 +40,6 @@ pub(super) fn apply_tracking_mode_window_state(
     mut tracked_window: tracker::WindowInfo,
     tracking_status: &TrackingStatusSnapshot,
 ) -> tracker::WindowInfo {
-    // Sustained participation is a distinct mode: once a supported media signal is
-    // active, we keep the window trackable until the sustained-participation
-    // threshold is reached instead of letting the generic AFK threshold close it
-    // early.
     if tracking_status.sustained_participation_active {
         tracked_window.is_afk = false;
     }

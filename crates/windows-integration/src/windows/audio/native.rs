@@ -18,7 +18,6 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 #[cfg(test)]
 mod tests;
 
-// Overflow is unavailable evidence, never a silently truncated session list.
 const SESSION_CAPACITY: usize = 1_024;
 
 pub(crate) struct AudioSessionProbe {
@@ -26,7 +25,6 @@ pub(crate) struct AudioSessionProbe {
     devices: IMMDeviceEnumerator,
     device_notification: IMMNotificationClient,
     device_changed: Arc<AtomicBool>,
-    // Interfaces and notification registrations must be released before COM.
     _apartment: ComGuard,
 }
 
@@ -71,8 +69,6 @@ impl AudioSessionProbe {
             result
         };
         if result.is_err() {
-            // A disconnected device, missed notification or failed session read
-            // invalidates the complete inventory. The next request can rebuild.
             self.endpoint = None;
         }
         result
@@ -92,7 +88,6 @@ impl AudioSessionProbe {
             .as_ref()
             .is_none_or(|current| current.id != id)
         {
-            // Drop the old registration even if constructing the replacement fails.
             self.endpoint = None;
             self.endpoint = Some(EndpointSessions::new(id, device)?);
         }
@@ -152,8 +147,6 @@ impl EndpointSessions {
             #[cfg(test)]
             received,
         };
-        // Register first, then GetCount enables notifications. Merge the initial
-        // enumeration and queued notifications by the native instance identity.
         current.enumerate()?;
         current.refresh()?;
         Ok(current)
@@ -264,8 +257,6 @@ impl IMMNotificationClient_Impl for DeviceNotification_Impl {
 
 impl Drop for EndpointSessions {
     fn drop(&mut self) {
-        // The callback only owns its bounded sender, never this registration.
-        // No callback lock is held while unregistering or releasing interfaces.
         let _ = unsafe {
             self.manager
                 .UnregisterSessionNotification(&self.notification)

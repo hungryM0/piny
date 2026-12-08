@@ -122,8 +122,6 @@ impl MediaSignalSourceState {
         }
 
         let probe_in_flight = self.probe_in_flight.clone();
-        // COM calls can block without yielding, even when RequestAsync is used.
-        // Keep them off the executor that owns tracking, timers and IPC.
         let query = tokio::task::spawn_blocking(move || {
             let _guard = MediaProbeInFlightGuard { probe_in_flight };
             probe()
@@ -207,7 +205,6 @@ fn query_media_session_signal() -> Result<Option<SustainedParticipationSignalSna
 }
 
 pub(super) struct MediaSessionProbe {
-    // Fields drop in declaration order: release the manager before its apartment.
     manager: GlobalSystemMediaTransportControlsSessionManager,
     _apartment: MediaApartment,
 }
@@ -226,8 +223,6 @@ impl MediaSessionProbe {
     }
 
     pub(super) fn query(&self) -> Result<Option<SustainedParticipationSignalSnapshot>, String> {
-        // RequestAsync activation grows native allocations when repeated. Retain
-        // one manager per helper, but fetch current sessions and playback each time.
         query_media_session_signal_native(&self.manager)
     }
 }
@@ -367,8 +362,6 @@ mod tests {
         runtime.block_on(async {
             state
                 .reconcile_with_probe(Duration::from_millis(20), move || {
-                    // Deliberately consume a worker without yielding; the deadline bounds
-                    // the failing implementation as well as the test's cleanup.
                     let deadline = Instant::now() + Duration::from_secs(2);
                     while !release_probe.load(Ordering::Acquire) && Instant::now() < deadline {
                         std::hint::spin_loop();
@@ -426,8 +419,6 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel();
         let (timer_tx, timer_rx) = mpsc::channel();
         let probe = runtime.spawn(async move {
-            // Let the workers park before a timer wakes the native probe. A busy
-            // driver-owning worker must not strand the other timers while idle.
             sleep(Duration::from_millis(50)).await;
             MediaSignalSourceState::new()
                 .reconcile_with_probe(Duration::from_millis(20), move || {
@@ -445,8 +436,6 @@ mod tests {
             let _ = timer_tx.send(());
         });
         let started = started_rx.recv_timeout(Duration::from_secs(2));
-        // This deadline runs outside Tokio so a frozen timer driver cannot also
-        // freeze the test's failure detection or leave its busy probe running.
         let timer_result = timer_rx.recv_timeout(Duration::from_secs(1));
         release.store(true, Ordering::Release);
         runtime.block_on(async {

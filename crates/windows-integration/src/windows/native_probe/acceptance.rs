@@ -1,4 +1,3 @@
-//! Debug-only integration entry: exercise the actual executable and Job owner.
 use super::*;
 use protocol::{RequestBody, TestAction};
 mod diagnostics;
@@ -93,7 +92,6 @@ pub fn verify(executable: &std::path::Path) -> Result<(), String> {
         "hot process must actually exit before slot release"
     );
     assert!(!lane.retired);
-    // A separate lane remains usable while the first one is cooling down.
     let mut other = Lane::default();
     let value: u64 = other.call(
         executable,
@@ -186,8 +184,6 @@ fn verify_idle_exit_recovery(executable: &std::path::Path) -> Result<(), String>
             PROCESS_TERMINATE,
         },
     };
-    // These are deliberate exits of an owned fixture, not reproductions of the
-    // historical access violation. Keep its handle through cleanup and recovery.
     for (exit_code, observe_first) in [(0xc0000005_u32, true), (17, false)] {
         let kind = ProbeKind::Icon;
         let mut lane = lanes()[kind as usize].lock().unwrap();
@@ -400,8 +396,6 @@ fn verify_timeout_cpu_boundary(executable: &std::path::Path) -> Result<(), Strin
     Ok(())
 }
 
-// A signaled process can receive its last Windows scheduler accounting update
-// after the first query. Sample the same retained handle until the total settles.
 fn final_cpu_time(handle: windows::Win32::Foundation::HANDLE) -> u64 {
     use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
     assert_eq!(unsafe { WaitForSingleObject(handle, 0) }, WAIT_OBJECT_0);
@@ -444,7 +438,6 @@ fn verify_executable_paths(executable: &std::path::Path) -> Result<(), String> {
     let root = std::env::temp_dir().join(format!("patina probe paths {}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&root).map_err(|error| error.to_string())?;
     let path = root.join("Patina probe fixture.exe");
-    // CI may place the executable and temporary directory on different volumes.
     std::fs::copy(executable, &path).map_err(|error| error.to_string())?;
     let mut lane = Lane::default();
     let result: Result<u64, _> = lane.call(
@@ -492,8 +485,6 @@ fn verify_audio_apartment(executable: &std::path::Path) -> Result<(), String> {
                 })?
                 .recv_timeout(Duration::from_secs(3))
                 .map_err(|e| e.to_string())??;
-            // Machines without an endpoint may return an API error. A valid
-            // protocol reply still proves the native query returned safely.
             assert_eq!(reply.id, id * 3);
             let apartment = process
                 .request(Request {
@@ -565,8 +556,6 @@ fn verify_media_resources(executable: &std::path::Path) -> Result<(), String> {
                 })?
                 .recv_timeout(Duration::from_secs(3))
                 .map_err(|error| error.to_string())??;
-            // An empty session list is valid; an API failure cannot prove that
-            // repeated successful native queries have bounded resource use.
             reply.result?;
             if matches!(id, 100 | 500 | 1_000) {
                 let apartment = process
@@ -613,8 +602,6 @@ fn verify_media_resources(executable: &std::path::Path) -> Result<(), String> {
                     baseline = Some(current);
                 }
             }
-            // Pace native activations so asynchronous cleanup can run. This is
-            // an accelerated resource workload, not state synchronization.
             std::thread::sleep(Duration::from_millis(20));
         }
         Ok(())
@@ -694,8 +681,6 @@ fn verify_fault_deadline(
         Duration::from_secs(10),
     )?;
     assert_eq!(echoed, 41);
-    // Retain the kernel handle across termination; a recycled PID is not proof
-    // that the process which executed the fault has stopped consuming CPU.
     let handle = super::super::handles::OwnedHandle::new(unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -739,7 +724,6 @@ fn verify_fault_deadline(
         lane.process.is_none(),
         "cooldown must not spawn a replacement"
     );
-    // Exercise the actual retry deadline rather than clearing it in the fixture.
     std::thread::sleep(
         lane.retry_after
             .unwrap()
@@ -816,8 +800,6 @@ fn verify_parent_crash(executable: &std::path::Path) -> Result<(), String> {
         reply.recv_timeout(Duration::from_secs(3)),
         Ok(Ok(_))
     ));
-    // No explicit parent.stop() occurs until after this assertion: a leaked
-    // parent Job handle is closed by process exit, without Rust destructors.
     assert_eq!(
         unsafe { WaitForSingleObject(owned.raw(), 3_000) },
         WAIT_OBJECT_0,

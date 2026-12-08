@@ -119,12 +119,10 @@ fn audio_resource_boundaries() {
                 })
             );
         }
-        // Pace the test workload; no test state depends on this delay.
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
-// Counterexample for the per-poll activation path observed in the heap capture.
 fn query_with_repeated_activation(now_ms: i64) -> Result<AudioSnapshot, String> {
     mark("before-query");
     let _apartment = ComGuard::initialize()?;

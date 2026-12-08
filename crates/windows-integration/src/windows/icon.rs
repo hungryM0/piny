@@ -179,7 +179,6 @@ pub(crate) fn owned_hbitmap_to_base64(bitmap: HBITMAP) -> Option<String> {
 }
 
 unsafe fn bitmap_to_base64(bitmap: HBITMAP) -> Option<String> {
-    // GetObjectA works for BITMAP (no string fields, identical to W variant)
     let mut bm: BITMAP = std::mem::zeroed();
     let got = GetObjectA(
         bitmap.into(),
@@ -348,7 +347,6 @@ mod tests {
     fn monochrome_icon_conversion_releases_mask_bitmaps() {
         const CHILD_ENV: &str = "PATINA_ICON_RESOURCE_TEST_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
-            // GDI counts belong to the process; isolate them from parallel tests.
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",

@@ -13,10 +13,6 @@ pub use process_filters::should_track;
 pub use session_identity::*;
 pub use sustained_identity::*;
 
-// Owner ledger: this file is a thin aggregate for stable tracking domain exports.
-// Runtime orchestration stays in engine/tracking; concrete domain decisions live
-// in the owner modules under domain/tracking/.
-
 #[cfg(test)]
 mod tests {
     use super::{

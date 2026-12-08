@@ -1,4 +1,3 @@
-//! Windows observations and bounded native probe channels.
 #[cfg(feature = "sampling")]
 pub mod clock;
 pub mod windows {

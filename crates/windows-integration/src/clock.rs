@@ -1,9 +1,5 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Returns wall-clock Unix time in milliseconds.
-///
-/// The clock is deliberately owned by `platform`: consumers that need deterministic
-/// domain decisions should still accept an injected timestamp instead of reading it.
 pub fn unix_timestamp_millis_u64() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -49,8 +45,6 @@ fn first_valid_local_time(
     if let Some(value) = at(0) {
         return Ok(value);
     }
-    // Some zones advance at midnight, and date-line changes can skip an entire date.
-    // Find the first valid local second without assuming every day has a 00:00.
     for hour in 1..=48 {
         let mut upper = hour * 3600;
         if at(upper).is_none() {

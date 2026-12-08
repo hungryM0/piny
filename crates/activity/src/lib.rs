@@ -1,4 +1,3 @@
-//! Activity sampling and in-memory Prometheus exporter accounting.
 use patina_activity_model as domain;
 #[allow(
     dead_code,
