@@ -6,7 +6,7 @@ use std::sync::{
     mpsc::{self, Receiver, SyncSender, TrySendError},
     Arc,
 };
-use windows::core::{implement, Interface, Ref, PCWSTR, PWSTR};
+use windows::core::{implement, AgileReference, Interface, Ref, PCWSTR, PWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
     eMultimedia, eRender, AudioSessionStateExpired, EDataFlow, ERole, IAudioSessionControl,
@@ -113,7 +113,7 @@ struct EndpointSessions {
     id: String,
     manager: IAudioSessionManager2,
     notification: IAudioSessionNotification,
-    incoming: Receiver<IAudioSessionControl>,
+    incoming: Receiver<windows::core::Result<AgileReference<IAudioSessionControl>>>,
     overflow: Arc<AtomicBool>,
     sessions: BTreeMap<String, IAudioSessionControl2>,
     #[cfg(test)]
@@ -205,7 +205,12 @@ impl EndpointSessions {
         }
         for _ in 0..SESSION_CAPACITY {
             match self.incoming.try_recv() {
-                Ok(session) => self.insert(session)?,
+                Ok(reference) => {
+                    let session = reference
+                        .and_then(|reference| reference.resolve())
+                        .map_err(|error| format!("receiving audio session failed: {error}"))?;
+                    self.insert(session)?;
+                }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     return Err("audio session notifications disconnected".into());
@@ -266,7 +271,7 @@ impl Drop for EndpointSessions {
 
 #[implement(IAudioSessionNotification)]
 struct SessionNotification {
-    sender: SyncSender<IAudioSessionControl>,
+    sender: SyncSender<windows::core::Result<AgileReference<IAudioSessionControl>>>,
     overflow: Arc<AtomicBool>,
     #[cfg(test)]
     received: Arc<std::sync::atomic::AtomicUsize>,
@@ -277,7 +282,7 @@ impl IAudioSessionNotification_Impl for SessionNotification_Impl {
         #[cfg(test)]
         self.received.fetch_add(1, Ordering::Relaxed);
         if let Some(session) = session.as_ref() {
-            match self.sender.try_send(session.clone()) {
+            match self.sender.try_send(AgileReference::new(session)) {
                 Ok(()) | Err(TrySendError::Disconnected(_)) => (),
                 Err(TrySendError::Full(_)) => self.overflow.store(true, Ordering::Release),
             }

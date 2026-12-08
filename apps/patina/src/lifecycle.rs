@@ -2,6 +2,7 @@ use patina_activity::exporter::ExporterControl;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
+    fmt::Write as _,
     io,
     os::windows::{
         ffi::OsStrExt,
@@ -46,7 +47,11 @@ fn event_name(profile: &Path) -> HSTRING {
     for unit in profile_bytes.encode_wide() {
         hash.update(unit.to_le_bytes());
     }
-    HSTRING::from(format!(r"Local\Patina.Stop.{:x}", hash.finalize()))
+    let mut name = String::from(r"Local\Patina.Stop.");
+    for byte in hash.finalize() {
+        write!(name, "{byte:02x}").unwrap();
+    }
+    HSTRING::from(name)
 }
 
 impl StopEvent {

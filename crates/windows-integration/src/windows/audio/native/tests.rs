@@ -170,7 +170,7 @@ impl SilentClient {
         let child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "platform::windows::audio::resource_tests::audio_resource_boundaries",
+                "windows::audio::resource_tests::audio_resource_boundaries",
                 "--ignored",
                 "--nocapture",
             ])
