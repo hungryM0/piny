@@ -1,5 +1,5 @@
 use super::{snapshot_from_sessions, ComGuard};
-use patina_activity_model::tracking::AudioSnapshot;
+use piny_activity_model::tracking::AudioSnapshot;
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},

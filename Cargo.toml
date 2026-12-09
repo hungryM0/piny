@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "apps/patina", "crates/activity", "crates/activity-model", "crates/windows-integration"]
+members = ["xtask", "apps/piny", "crates/activity", "crates/activity-model", "crates/windows-integration"]
 default-members = ["xtask"]
 resolver = "3"
 

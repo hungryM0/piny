@@ -1,5 +1,5 @@
 use crate::windows::foreground::WindowInfo;
-use patina_activity_model::tracking::{
+use piny_activity_model::tracking::{
     evaluate_sustained_participation_signal, source_app_id_identity,
     SustainedParticipationSignalMatchResult, SustainedParticipationSignalSnapshot,
     SustainedParticipationSignalSource, SystemMediaPlaybackType,

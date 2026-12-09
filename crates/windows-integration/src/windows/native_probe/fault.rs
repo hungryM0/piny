@@ -20,7 +20,7 @@ use windows::Win32::{
     },
 };
 
-pub(super) const ENVIRONMENT: &str = "PATINA_NATIVE_FAULT_SLOT";
+pub(super) const ENVIRONMENT: &str = "PINY_NATIVE_FAULT_SLOT";
 static ACTIVE: AtomicPtr<Slot> = AtomicPtr::new(std::ptr::null_mut());
 #[cfg(debug_assertions)]
 static STALL_AFTER_RECORD: std::sync::atomic::AtomicBool =
@@ -79,7 +79,7 @@ unsafe impl Send for FaultSlot {}
 
 impl FaultSlot {
     pub(super) fn create() -> Result<Self, String> {
-        let name = format!("Local\\Patina.probe-fault.{}", uuid::Uuid::new_v4());
+        let name = format!("Local\\Piny.probe-fault.{}", uuid::Uuid::new_v4());
         let wide = name.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
         let handle = unsafe {
             CreateFileMappingW(

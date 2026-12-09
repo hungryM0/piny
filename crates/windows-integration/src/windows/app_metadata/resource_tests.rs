@@ -26,7 +26,7 @@ pub(super) fn mark(phase: &str) {
 #[test]
 #[ignore = "real installed Shell resource experiment"]
 fn shell_icon_resource_boundaries() {
-    let mode = std::env::var("PATINA_SHELL_RESOURCE_CASE").expect("explicit Shell case required");
+    let mode = std::env::var("PINY_SHELL_RESOURCE_CASE").expect("explicit Shell case required");
     assert!([
         "uncached",
         "cached",
@@ -43,7 +43,7 @@ fn shell_icon_resource_boundaries() {
     ]
     .contains(&mode.as_str()));
     let aumid = if mode.starts_with("missing") {
-        "Patina.Resource.Test.Does.Not.Exist!App"
+        "Piny.Resource.Test.Does.Not.Exist!App"
     } else {
         "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"
     };

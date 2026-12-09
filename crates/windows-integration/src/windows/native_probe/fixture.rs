@@ -37,12 +37,12 @@ fn enabled(e2e: Option<&str>, fixture: Option<&str>) -> bool {
 
 pub(super) fn load() -> Result<Option<Fixture>, String> {
     if !enabled(
-        std::env::var("PATINA_E2E").ok().as_deref(),
-        std::env::var("PATINA_E2E_NATIVE_FIXTURE").ok().as_deref(),
+        std::env::var("PINY_E2E").ok().as_deref(),
+        std::env::var("PINY_E2E_NATIVE_FIXTURE").ok().as_deref(),
     ) {
         return Ok(None);
     }
-    let root = std::env::var_os("PATINA_E2E_DATA_ROOT")
+    let root = std::env::var_os("PINY_E2E_DATA_ROOT")
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
         .ok_or("native fixture requires absolute isolated data root")?;

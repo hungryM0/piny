@@ -1,2 +1,2 @@
-pub use patina_windows_integration::clock;
-pub use patina_windows_integration::windows;
+pub use piny_windows_integration::clock;
+pub use piny_windows_integration::windows;

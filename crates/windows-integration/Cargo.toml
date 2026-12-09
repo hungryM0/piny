@@ -1,11 +1,11 @@
 [package]
-name = "patina-windows-integration"
+name = "piny-windows-integration"
 version.workspace = true
 edition = "2021"
 publish = false
 
 [dependencies]
-patina-activity-model = { path = "../activity-model", optional = true }
+piny-activity-model = { path = "../activity-model", optional = true }
 base64 = { version = "0.23", optional = true }
 chrono = { version = "0.4", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
@@ -22,7 +22,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 [features]
 default = ["sampling"]
 sampling = [
-  "dep:patina-activity-model",
+  "dep:piny-activity-model",
   "dep:base64",
   "dep:chrono",
   "dep:image",

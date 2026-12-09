@@ -4,7 +4,7 @@ use crate::windows::{app_metadata, audio, foreground, media};
 use serde_json::Value;
 use std::io::BufRead;
 
-pub(super) const ROLE: &str = "Patina Probe";
+pub(super) const ROLE: &str = "Piny Probe";
 
 pub fn run_if_requested() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);

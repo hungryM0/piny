@@ -14,9 +14,9 @@ BEGIN
     BEGIN
         BLOCK "080404B0"
         BEGIN
-            VALUE "FileDescription", "Patina"
-            VALUE "ProductName", "Patina"
-            VALUE "OriginalFilename", "patina.exe"
+            VALUE "FileDescription", "Piny"
+            VALUE "ProductName", "Piny"
+            VALUE "OriginalFilename", "piny.exe"
             VALUE "FileVersion", STRING_VALUE(VERSION_TEXT)
             VALUE "ProductVersion", STRING_VALUE(VERSION_TEXT)
         END

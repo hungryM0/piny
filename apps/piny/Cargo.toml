@@ -1,5 +1,5 @@
 [package]
-name = "patina"
+name = "piny"
 version.workspace = true
 edition = "2024"
 publish = false
@@ -9,8 +9,8 @@ embed-resource.workspace = true
 
 [dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-patina-windows-integration = { path = "../../crates/windows-integration" }
-patina-activity = { path = "../../crates/activity" }
+piny-windows-integration = { path = "../../crates/windows-integration" }
+piny-activity = { path = "../../crates/activity" }
 httparse = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

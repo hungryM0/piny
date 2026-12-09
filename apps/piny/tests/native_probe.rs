@@ -1,8 +1,8 @@
 #[cfg(debug_assertions)]
 #[test]
 fn native_probe_processes_are_reused_reaped_and_recovered() {
-    patina_windows_integration::windows::native_probe::acceptance::verify(std::path::Path::new(
-        env!("CARGO_BIN_EXE_patina"),
+    piny_windows_integration::windows::native_probe::acceptance::verify(std::path::Path::new(
+        env!("CARGO_BIN_EXE_piny"),
     ))
     .expect("native probe process lifecycle");
 }
@@ -18,8 +18,8 @@ fn invalid_probe_role_exits_before_opening_a_profile() {
         (&["foreground", "extra"][..], 2),
         (&["foreground"][..], 1),
     ] {
-        let status = Command::new(env!("CARGO_BIN_EXE_patina"))
-            .args(["--role", "Patina Probe"])
+        let status = Command::new(env!("CARGO_BIN_EXE_piny"))
+            .args(["--role", "Piny Probe"])
             .args(arguments)
             .env("APPDATA", profile.path())
             .stdin(Stdio::null())

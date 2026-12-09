@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn patina(app_data: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_patina"));
+fn piny(app_data: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_piny"));
     command
         .env("APPDATA", app_data)
         .stderr(Stdio::inherit())
@@ -65,7 +65,7 @@ fn wait_for_scrape(
 #[test]
 fn profile_has_one_exporter_and_can_stop_and_reopen() -> io::Result<()> {
     let app_data = tempfile::tempdir()?;
-    let profile = app_data.path().join("Patina");
+    let profile = app_data.path().join("Piny");
     fs::create_dir(&profile)?;
     let socket = TcpListener::bind("127.0.0.1:0")?;
     let address = socket.local_addr()?;
@@ -74,14 +74,14 @@ fn profile_has_one_exporter_and_can_stop_and_reopen() -> io::Result<()> {
     drop(socket);
 
     for _ in 0..2 {
-        let mut host = Host(patina(app_data.path()).spawn()?);
+        let mut host = Host(piny(app_data.path()).spawn()?);
         wait_for_scrape(&mut host, address, |response| {
-            response.contains("# TYPE patina_anonymous_active_seconds_total counter")
+            response.contains("# TYPE piny_activity_state gauge")
         })?;
         assert_eq!(profile.read_dir()?.count(), 2);
-        assert!(patina(app_data.path()).status()?.success());
+        assert!(piny(app_data.path()).status()?.success());
         assert!(host.0.try_wait()?.is_none());
-        assert!(patina(app_data.path()).arg("--stop").status()?.success());
+        assert!(piny(app_data.path()).arg("--stop").status()?.success());
         assert!(host.0.wait()?.success());
         drop(TcpListener::bind(address)?);
         assert_eq!(fs::read_to_string(profile.join("exporter.json"))?, config);
@@ -91,9 +91,9 @@ fn profile_has_one_exporter_and_can_stop_and_reopen() -> io::Result<()> {
 
 #[cfg(debug_assertions)]
 #[test]
-fn native_samples_reach_metrics_and_anonymous_rules_hide_identity() -> io::Result<()> {
+fn native_samples_export_executable_names_without_titles_or_paths() -> io::Result<()> {
     let app_data = tempfile::tempdir()?;
-    let profile = app_data.path().join("Patina");
+    let profile = app_data.path().join("Piny");
     fs::create_dir(&profile)?;
     let fixture = serde_json::json!({
         "foreground": {
@@ -110,47 +110,32 @@ fn native_samples_reach_metrics_and_anonymous_rules_hide_identity() -> io::Resul
     let address = socket.local_addr()?;
     drop(socket);
 
-    for anonymous in [false, true] {
-        let key = if anonymous {
-            "patina_anonymous_active_seconds_total "
-        } else {
-            "patina_app_active_seconds_total{app=\"fixture.exe\"} "
-        };
-        let anonymous_apps = if anonymous {
-            vec!["Fixture.EXE"]
-        } else {
-            vec![]
-        };
-        let config = serde_json::json!({
-            "listen": address.to_string(), "anonymous_apps": anonymous_apps
-        });
-        fs::write(profile.join("exporter.json"), config.to_string())?;
-        let mut host = Host(
-            patina(app_data.path())
-                .env("PATINA_E2E", "1")
-                .env("PATINA_E2E_NATIVE_FIXTURE", "1")
-                .env("PATINA_E2E_DATA_ROOT", app_data.path())
-                .spawn()?,
-        );
-        let response = wait_for_scrape(&mut host, address, |response| {
-            response.lines().any(|line| {
-                line.strip_prefix(key)
-                    .is_some_and(|value| value.parse::<f64>().is_ok_and(|seconds| seconds > 0.0))
-            })
-        })?;
-        assert!(
-            response
-                .lines()
-                .any(|line| line.starts_with("patina_last_successful_sample_timestamp_seconds "))
-        );
-        assert!(!response.contains("secret document"));
-        assert!(!response.contains("Private"));
-        if anonymous {
-            assert!(!response.contains("fixture.exe"));
-        }
-        assert!(patina(app_data.path()).arg("--stop").status()?.success());
-        assert!(host.0.wait()?.success());
-        assert_eq!(profile.read_dir()?.count(), 2);
-    }
+    fs::write(
+        profile.join("exporter.json"),
+        format!(r#"{{"listen":"{address}"}}"#),
+    )?;
+    let mut host = Host(
+        piny(app_data.path())
+            .env("PINY_E2E", "1")
+            .env("PINY_E2E_NATIVE_FIXTURE", "1")
+            .env("PINY_E2E_DATA_ROOT", app_data.path())
+            .spawn()?,
+    );
+    let response = wait_for_scrape(&mut host, address, |response| {
+        response.lines().any(|line| {
+            line.strip_prefix("piny_app_active_seconds_total{app=\"fixture.exe\"} ")
+                .is_some_and(|value| value.parse::<f64>().is_ok_and(|seconds| seconds > 0.0))
+        })
+    })?;
+    assert!(
+        response
+            .lines()
+            .any(|line| line.starts_with("piny_last_successful_sample_timestamp_seconds "))
+    );
+    assert!(!response.contains("secret document"));
+    assert!(!response.contains("Private"));
+    assert!(piny(app_data.path()).arg("--stop").status()?.success());
+    assert!(host.0.wait()?.success());
+    assert_eq!(profile.read_dir()?.count(), 2);
     Ok(())
 }

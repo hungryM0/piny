@@ -1,4 +1,4 @@
-use patina_activity::exporter::{ActivityState, MetricsSnapshot};
+use piny_activity::exporter::{ActivityState, MetricsSnapshot};
 use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
@@ -186,11 +186,11 @@ async fn serve_request(
 
 fn render(snapshot: MetricsSnapshot) -> String {
     let mut output = String::from(concat!(
-        "# HELP patina_app_active_seconds_total 按应用统计的累计有效活动秒数。\n",
-        "# TYPE patina_app_active_seconds_total counter\n",
+        "# HELP piny_app_active_seconds_total 按应用统计的累计有效活动秒数。\n",
+        "# TYPE piny_app_active_seconds_total counter\n",
     ));
     for (app, seconds) in snapshot.app_seconds {
-        output.push_str("patina_app_active_seconds_total{app=\"");
+        output.push_str("piny_app_active_seconds_total{app=\"");
         for character in app.chars() {
             match character {
                 '\\' => output.push_str("\\\\"),
@@ -205,39 +205,31 @@ fn render(snapshot: MetricsSnapshot) -> String {
     writeln!(
         output,
         concat!(
-            "# HELP patina_anonymous_active_seconds_total 匿名应用的累计有效活动秒数。\n",
-            "# TYPE patina_anonymous_active_seconds_total counter\n",
-            "patina_anonymous_active_seconds_total {}\n",
-            "# HELP patina_other_app_active_seconds_total 超出应用序列上限后的累计有效活动秒数。\n",
-            "# TYPE patina_other_app_active_seconds_total counter\n",
-            "patina_other_app_active_seconds_total {}\n",
-            "# HELP patina_activity_state 当前采集状态。当前状态为 1，其余为 0。\n",
-            "# TYPE patina_activity_state gauge",
+            "# HELP piny_other_app_active_seconds_total 超出应用序列上限后的累计有效活动秒数。\n",
+            "# TYPE piny_other_app_active_seconds_total counter\n",
+            "piny_other_app_active_seconds_total {}\n",
+            "# HELP piny_activity_state 当前采集状态。当前状态为 1，其余为 0。\n",
+            "# TYPE piny_activity_state gauge",
         ),
-        snapshot.anonymous_seconds, snapshot.other_seconds
+        snapshot.other_seconds
     )
     .unwrap();
     for (state, label) in [
         (ActivityState::Waiting, "waiting"),
         (ActivityState::Active, "active"),
-        (ActivityState::Anonymous, "anonymous"),
         (ActivityState::Inactive, "inactive"),
         (ActivityState::Unavailable, "unavailable"),
     ] {
         let present = u8::from(state == snapshot.state);
-        writeln!(
-            output,
-            "patina_activity_state{{state=\"{label}\"}} {present}"
-        )
-        .unwrap();
+        writeln!(output, "piny_activity_state{{state=\"{label}\"}} {present}").unwrap();
     }
     if let Some(timestamp) = snapshot.last_successful_sample_unix_seconds {
         writeln!(
             output,
             concat!(
-                "# HELP patina_last_successful_sample_timestamp_seconds 最近一次成功采样的 Unix 时间戳，单位为秒。\n",
-                "# TYPE patina_last_successful_sample_timestamp_seconds gauge\n",
-                "patina_last_successful_sample_timestamp_seconds {}",
+                "# HELP piny_last_successful_sample_timestamp_seconds 最近一次成功采样的 Unix 时间戳，单位为秒。\n",
+                "# TYPE piny_last_successful_sample_timestamp_seconds gauge\n",
+                "piny_last_successful_sample_timestamp_seconds {}",
             ),
             timestamp
         )
@@ -271,9 +263,8 @@ mod tests {
             snapshots.fetch_add(1, Ordering::Relaxed);
             MetricsSnapshot {
                 app_seconds: BTreeMap::from([(String::from("应用\\\"\n.exe"), 2.5)]),
-                anonymous_seconds: 3.0,
                 other_seconds: 4.0,
-                state: ActivityState::Anonymous,
+                state: ActivityState::Active,
                 last_successful_sample_unix_seconds: Some(1_800_000_000.25),
             }
         })
@@ -284,18 +275,24 @@ mod tests {
             b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n",
         );
         let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(!body.contains("piny_anonymous_active_seconds_total"));
+        assert!(!body.contains("state=\"anonymous\""));
         assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(headers.contains("\r\nContent-Type: text/plain; version=0.0.4; charset=utf-8\r\n"));
         assert!(headers.ends_with(&format!("\r\nContent-Length: {}", body.len())));
-        assert!(body.contains("# TYPE patina_app_active_seconds_total counter\n"));
-        assert!(
-            body.contains("patina_app_active_seconds_total{app=\"应用\\\\\\\"\\n.exe\"} 2.5\n")
-        );
-        assert!(body.contains("patina_anonymous_active_seconds_total 3\n"));
-        assert!(body.contains("patina_other_app_active_seconds_total 4\n"));
-        assert!(body.contains("patina_activity_state{state=\"anonymous\"} 1\n"));
-        assert!(body.contains("patina_activity_state{state=\"active\"} 0\n"));
-        assert!(body.ends_with("patina_last_successful_sample_timestamp_seconds 1800000000.25\n"));
+        assert!(body.lines().all(|line| {
+            let sample = line
+                .strip_prefix("# HELP ")
+                .or_else(|| line.strip_prefix("# TYPE "))
+                .unwrap_or(line);
+            sample.starts_with("piny_")
+        }));
+        assert!(body.contains("# TYPE piny_app_active_seconds_total counter\n"));
+        assert!(body.contains("piny_app_active_seconds_total{app=\"应用\\\\\\\"\\n.exe\"} 2.5\n"));
+        assert!(body.contains("piny_other_app_active_seconds_total 4\n"));
+        assert!(body.contains("piny_activity_state{state=\"active\"} 1\n"));
+        assert!(body.contains("piny_activity_state{state=\"inactive\"} 0\n"));
+        assert!(body.ends_with("piny_last_successful_sample_timestamp_seconds 1800000000.25\n"));
 
         let head = scrape(server.address, b"HEAD /metrics HTTP/1.0\r\n\r\n");
         assert_eq!(head, format!("{headers}\r\n\r\n"));
@@ -340,13 +337,12 @@ mod tests {
     fn waiting_state_has_no_successful_sample_timestamp() {
         let metrics = render(MetricsSnapshot {
             app_seconds: BTreeMap::new(),
-            anonymous_seconds: 0.0,
             other_seconds: 0.0,
             state: ActivityState::Waiting,
             last_successful_sample_unix_seconds: None,
         });
-        assert!(metrics.contains("patina_activity_state{state=\"waiting\"} 1\n"));
-        assert!(!metrics.contains("patina_last_successful_sample_timestamp_seconds"));
+        assert!(metrics.contains("piny_activity_state{state=\"waiting\"} 1\n"));
+        assert!(!metrics.contains("piny_last_successful_sample_timestamp_seconds"));
     }
 
     #[test]

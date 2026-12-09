@@ -1,5 +1,5 @@
 [package]
-name = "patina-activity"
+name = "piny-activity"
 version.workspace = true
 edition = "2021"
 publish = false
@@ -8,8 +8,8 @@ publish = false
 doctest = false
 
 [dependencies]
-patina-activity-model = { path = "../activity-model" }
-patina-windows-integration = { path = "../windows-integration" }
+piny-activity-model = { path = "../activity-model" }
+piny-windows-integration = { path = "../windows-integration" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 

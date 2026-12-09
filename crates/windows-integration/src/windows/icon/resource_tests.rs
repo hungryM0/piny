@@ -4,8 +4,7 @@ use crate::windows::{handles::release_checks, resource::current_process_resource
 #[test]
 #[ignore = "real installed executable icon resource experiment"]
 fn file_icon_resource_boundaries() {
-    let path =
-        std::env::var("PATINA_ICON_RESOURCE_PATH").expect("explicit executable path required");
+    let path = std::env::var("PINY_ICON_RESOURCE_PATH").expect("explicit executable path required");
     assert!(std::path::Path::new(&path).is_file());
     let baseline = current_process_resource_snapshot();
     for (phase, cached) in [("uncached", false), ("cached", true)] {

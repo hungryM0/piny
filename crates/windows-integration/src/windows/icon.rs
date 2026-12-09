@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn monochrome_icon_conversion_releases_mask_bitmaps() {
-        const CHILD_ENV: &str = "PATINA_ICON_RESOURCE_TEST_CHILD";
+        const CHILD_ENV: &str = "PINY_ICON_RESOURCE_TEST_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -463,7 +463,7 @@ mod tests {
         assert!(icon_cache_bytes(&cache) <= ICON_RESULT_CACHE_MAX_BYTES);
         assert!(cache.len() < 20);
         drop(cache);
-        let path = std::env::temp_dir().join(format!("patina-icon-key-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("piny-icon-key-{}", uuid::Uuid::new_v4()));
         std::fs::write(&path, b"a").unwrap();
         let before = file_cache_key(path.to_str().unwrap()).unwrap();
         std::fs::write(&path, b"bb").unwrap();

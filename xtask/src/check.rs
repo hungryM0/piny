@@ -162,10 +162,10 @@ fn exporter_dependencies(root: &Path) -> Result<()> {
     check_app_binaries(&metadata.stdout)?;
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
         for package in [
-            "patina",
-            "patina-activity",
-            "patina-activity-model",
-            "patina-windows-integration",
+            "piny",
+            "piny-activity",
+            "piny-activity-model",
+            "piny-windows-integration",
         ] {
             let output = Command::new(env!("CARGO"))
                 .current_dir(root)
@@ -225,7 +225,7 @@ fn forbidden_dependency(package: &str, name: &str) -> bool {
     name.contains("tauri")
         || gui
         || storage
-        || package == "patina-windows-integration" && (engine || name == "patina-activity")
+        || package == "piny-windows-integration" && (engine || name == "piny-activity")
 }
 
 fn check_app_binaries(metadata: &[u8]) -> Result<()> {
@@ -257,8 +257,8 @@ fn check_app_binaries(metadata: &[u8]) -> Result<()> {
             }
         }
     }
-    if binaries != [("patina", "patina")] {
-        return Err(format!("Expected the patina exporter binary, found {binaries:?}").into());
+    if binaries != [("piny", "piny")] {
+        return Err(format!("Expected the piny exporter binary, found {binaries:?}").into());
     }
     Ok(())
 }
@@ -297,8 +297,8 @@ mod tests {
     #[test]
     fn app_inventory_counts_binary_targets_and_excludes_tools() {
         let mut workspace = serde_json::json!({"workspace_root": "/repo", "packages": [
-            {"name":"patina","manifest_path":"/repo/apps/patina/Cargo.toml","targets":[
-                {"name":"patina","kind":["lib"]}, {"name":"patina","kind":["bin"]},
+            {"name":"piny","manifest_path":"/repo/apps/piny/Cargo.toml","targets":[
+                {"name":"piny","kind":["lib"]}, {"name":"piny","kind":["bin"]},
                 {"name":"windows-resource-sample","kind":["example"]}]},
             {"name":"helper","manifest_path":"/repo/apps/helper/Cargo.toml","targets":[
                 {"name":"helper","kind":["lib"]}]},
@@ -312,20 +312,20 @@ mod tests {
 
     #[test]
     fn role_libraries_keep_their_dependency_boundaries() {
-        assert!(forbidden_dependency("patina", "gpui-kit"));
-        assert!(!forbidden_dependency("patina", "patina-activity"));
-        for pkg in ["patina", "patina-activity", "patina-windows-integration"] {
+        assert!(forbidden_dependency("piny", "gpui-kit"));
+        assert!(!forbidden_dependency("piny", "piny-activity"));
+        for pkg in ["piny", "piny-activity", "piny-windows-integration"] {
             for name in ["sqlx-core", "patina-storage", "libsqlite3-sys", "rusqlite"] {
                 assert!(forbidden_dependency(pkg, name));
             }
         }
-        for name in ["patina-activity", "wasmtime"] {
-            assert!(forbidden_dependency("patina-windows-integration", name));
+        for name in ["piny-activity", "wasmtime"] {
+            assert!(forbidden_dependency("piny-windows-integration", name));
         }
         for name in ["patina-ui", "gpui-kit"] {
-            assert!(forbidden_dependency("patina-windows-integration", name));
-            assert!(forbidden_dependency("patina-activity", name));
+            assert!(forbidden_dependency("piny-windows-integration", name));
+            assert!(forbidden_dependency("piny-activity", name));
         }
-        assert!(forbidden_dependency("patina", "tauri-runtime"));
+        assert!(forbidden_dependency("piny", "tauri-runtime"));
     }
 }

@@ -5,7 +5,7 @@ mod http;
 mod lifecycle;
 
 use http::MetricsServer;
-use patina_activity::exporter::Exporter;
+use piny_activity::exporter::Exporter;
 use std::{
     fs::{self, File},
     io,
@@ -15,7 +15,7 @@ use std::{
 use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(code) = patina_windows_integration::windows::native_probe::run_if_requested() {
+    if let Some(code) = piny_windows_integration::windows::native_probe::run_if_requested() {
         std::process::exit(code);
     }
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
-        _ => Err("用法：patina.exe [--stop]".into()),
+        _ => Err("用法：piny.exe [--stop]".into()),
     }
 }
 
@@ -38,7 +38,7 @@ fn profile_directory() -> io::Result<PathBuf> {
     if !app_data.is_absolute() || !app_data.is_dir() {
         return Err(io::Error::other("APPDATA 必须是已存在的绝对目录"));
     }
-    Ok(app_data.join("Patina"))
+    Ok(app_data.join("Piny"))
 }
 
 fn lock_profile(root: &Path) -> io::Result<Option<File>> {

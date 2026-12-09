@@ -89,7 +89,7 @@ impl ProbeProcess {
             .ok_or("probe stdout unavailable")?;
         let (requests, receiver) = mpsc::sync_channel::<Exchange>(1);
         let io_thread = std::thread::Builder::new()
-            .name(format!("patina-probe-{}", self.kind.argument()))
+            .name(format!("piny-probe-{}", self.kind.argument()))
             .spawn(move || {
                 while let Ok(exchange) = receiver.recv() {
                     let result = protocol::write_frame(

@@ -101,7 +101,7 @@ pub(super) fn verify_shell_lifetime(executable: &std::path::Path) -> Result<(), 
             ProbeKind::Icon,
             RequestBody::Test(TestAction::ShellUncached {
                 app_user_model_id: if missing {
-                    "Patina.Missing!Test"
+                    "Piny.Missing!Test"
                 } else {
                     SETTINGS
                 }

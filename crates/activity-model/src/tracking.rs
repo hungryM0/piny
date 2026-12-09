@@ -35,7 +35,7 @@ mod tests {
         assert!(should_track("wallpaper32.exe"));
         assert!(should_track("wallpaper64.exe"));
         assert!(should_track("wallpaperengine.exe"));
-        assert!(should_track("patina.exe"));
+        assert!(should_track("piny.exe"));
         assert!(should_track("time_tracker.exe"));
         assert!(should_track("time-tracker.exe"));
         assert!(should_track("geek.exe"));

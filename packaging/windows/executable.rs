@@ -14,7 +14,7 @@ pub fn main() {
     ];
     embed_resource::compile_for(
         rc,
-        ["patina"],
+        ["piny"],
         embed_resource::ParamsMacrosAndIncludeDirs(definitions, [icons]),
     )
     .manifest_required()

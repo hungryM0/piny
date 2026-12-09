@@ -11,7 +11,7 @@ use crate::domain::tracking::{
     WindowTrackingCandidate,
 };
 use crate::platform::windows::{audio, foreground::WindowInfo, media};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
@@ -23,7 +23,6 @@ const MAX_APP_LABEL_BYTES: usize = 255;
 
 pub struct ExporterSettings {
     pub idle_timeout_secs: u64,
-    pub anonymous_apps: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -31,14 +30,12 @@ pub enum ActivityState {
     #[default]
     Waiting,
     Active,
-    Anonymous,
     Inactive,
     Unavailable,
 }
 
 pub struct MetricsSnapshot {
     pub app_seconds: BTreeMap<String, f64>,
-    pub anonymous_seconds: f64,
     pub other_seconds: f64,
     pub state: ActivityState,
     pub last_successful_sample_unix_seconds: Option<f64>,
@@ -73,13 +70,6 @@ impl<'runtime> Exporter<'runtime> {
         if !(1..=3600).contains(&idle_timeout_secs) {
             return Err("空闲超时必须为 1 至 3600 秒".into());
         }
-        let anonymous_apps = settings
-            .anonymous_apps
-            .iter()
-            .map(|app| {
-                app_label(app).ok_or_else(|| "匿名应用必须使用有效的可执行文件名".to_owned())
-            })
-            .collect::<Result<HashSet<_>, _>>()?;
         let (pause_signals, paused) = watch::channel(false);
         let (stop, stopped) = oneshot::channel();
         let control = ExporterControl {
@@ -92,7 +82,7 @@ impl<'runtime> Exporter<'runtime> {
         let task = runtime.spawn(async move {
             tokio::select! {
                 _ = stopped => (),
-                _ = collect(&collector, idle_timeout_secs, &anonymous_apps) => (),
+                _ = collect(&collector, idle_timeout_secs) => (),
             }
             let mut state = collector.lock();
             state.stopped = true;
@@ -173,11 +163,7 @@ impl Collector {
     }
 }
 
-async fn collect(
-    control: &ExporterControl,
-    idle_timeout_secs: u64,
-    anonymous_apps: &HashSet<String>,
-) {
+async fn collect(control: &ExporterControl, idle_timeout_secs: u64) {
     let mut media_state = SustainedParticipationRuntimeState::default();
     let mut previous_generation = None;
     let media_timeout_secs = idle_timeout_secs.max(MIN_MEDIA_TIMEOUT_SECS);
@@ -222,16 +208,12 @@ async fn collect(
                         });
                     let trackable = is_trackable_window(Some(candidate(window)));
                     let identity = trackable.then(|| app_label(&window.exe_name)).flatten();
-                    let anonymous = identity
-                        .as_ref()
-                        .is_some_and(|key| anonymous_apps.contains(key));
                     let last_input_ms = now_ms.saturating_sub(u64::from(window.idle_time_ms));
                     collector.accounting.observe(Observation {
                         now_ms,
                         unix_ms,
                         last_input_ms,
                         identity,
-                        anonymous,
                         active: trackable && status.is_tracking_active,
                         afk,
                         sustained: trackable && status.sustained_participation_active,
@@ -301,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_invalid_settings_before_starting_sampler() {
+    fn refuses_invalid_idle_timeout_before_starting_sampler() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -309,15 +291,6 @@ mod tests {
             &runtime,
             ExporterSettings {
                 idle_timeout_secs: 0,
-                anonymous_apps: Vec::new(),
-            }
-        )
-        .is_err());
-        assert!(Exporter::start(
-            &runtime,
-            ExporterSettings {
-                idle_timeout_secs: 900,
-                anonymous_apps: vec![r"C:\Private\editor.exe".to_owned()],
             }
         )
         .is_err());

@@ -9,7 +9,7 @@ mod worker;
 
 use super::foreground::WindowInfo;
 pub use fault::NativeProbeFault;
-use patina_activity_model::tracking::{AudioSnapshot, SustainedParticipationSignalSnapshot};
+use piny_activity_model::tracking::{AudioSnapshot, SustainedParticipationSignalSnapshot};
 use process::ProbeProcess;
 pub use protocol::IconRequest;
 use protocol::{ProbeKind, Request, RequestBody};

@@ -7,7 +7,6 @@ pub(super) const MAX_SAMPLE_GAP_MS: u64 = 8_000;
 #[derive(Default)]
 pub(super) struct Accounting {
     app_ms: BTreeMap<String, u64>,
-    anonymous_ms: u64,
     other_ms: u64,
     pending: Option<Pending>,
     last_seen_ms: Option<u64>,
@@ -24,7 +23,6 @@ struct Pending {
 
 enum Target {
     Named,
-    Anonymous,
     Other,
 }
 
@@ -33,7 +31,6 @@ pub(super) struct Observation {
     pub unix_ms: i64,
     pub last_input_ms: u64,
     pub identity: Option<String>,
-    pub anonymous: bool,
     pub active: bool,
     pub afk: bool,
     pub sustained: bool,
@@ -48,7 +45,6 @@ impl Accounting {
                 .iter()
                 .map(|(app, ms)| (app.clone(), seconds(*ms)))
                 .collect(),
-            anonymous_seconds: seconds(self.anonymous_ms),
             other_seconds: seconds(self.other_ms),
             state: self.state,
             last_successful_sample_unix_seconds: self
@@ -104,13 +100,11 @@ impl Accounting {
 
         self.state = if !observation.active {
             ActivityState::Inactive
-        } else if observation.anonymous {
-            ActivityState::Anonymous
         } else {
             ActivityState::Active
         };
         if observation.active && self.pending.is_none() {
-            let target = self.target(observation.identity.as_deref(), observation.anonymous);
+            let target = self.target(observation.identity.as_deref());
             self.pending = Some(Pending {
                 identity: observation.identity,
                 target,
@@ -120,10 +114,7 @@ impl Accounting {
         }
     }
 
-    fn target(&mut self, identity: Option<&str>, anonymous: bool) -> Target {
-        if anonymous {
-            return Target::Anonymous;
-        }
+    fn target(&mut self, identity: Option<&str>) -> Target {
         let Some(app) = identity else {
             return Target::Other;
         };
@@ -143,7 +134,6 @@ impl Accounting {
                 .app_ms
                 .get_mut(previous.identity.as_deref().unwrap())
                 .unwrap(),
-            Target::Anonymous => &mut self.anonymous_ms,
             Target::Other => &mut self.other_ms,
         };
         *total = total.saturating_add(milliseconds);
@@ -164,7 +154,6 @@ mod tests {
             unix_ms: 1_800_000_000_000 + now_ms as i64,
             last_input_ms,
             identity: Some(app.into()),
-            anonymous: false,
             active: true,
             afk: false,
             sustained: false,
@@ -243,13 +232,13 @@ mod tests {
     }
 
     #[test]
-    fn anonymous_and_overflow_totals_never_create_named_samples_or_evict_series() {
+    fn unlabeled_and_overflow_totals_never_create_named_samples_or_evict_series() {
         let mut activity = Accounting::default();
         activity.observe(Observation {
-            anonymous: true,
-            ..active("secret.exe", 0, 0)
+            identity: None,
+            ..active("unlabeled.exe", 0, 0)
         });
-        assert_eq!(activity.snapshot().state, ActivityState::Anonymous);
+        assert_eq!(activity.snapshot().state, ActivityState::Active);
         for app_number in 0..=MAX_APP_SERIES {
             let now_ms = (app_number as u64 + 1) * 1000;
             activity.observe(active(&format!("app_{app_number}.exe"), now_ms, now_ms));
@@ -258,11 +247,9 @@ mod tests {
         activity.observe(active("app_0.exe", now_ms, now_ms));
         activity.observe(active("app_0.exe", now_ms + 1000, now_ms + 1000));
         let snapshot = activity.snapshot();
-        assert_eq!(snapshot.anonymous_seconds, 1.0);
-        assert_eq!(snapshot.other_seconds, 1.0);
+        assert_eq!(snapshot.other_seconds, 2.0);
         assert_eq!(snapshot.app_seconds.len(), MAX_APP_SERIES);
         assert_eq!(snapshot.app_seconds["app_0.exe"], 2.0);
-        assert!(!snapshot.app_seconds.contains_key("secret.exe"));
         assert!(!snapshot
             .app_seconds
             .contains_key(&format!("app_{MAX_APP_SERIES}.exe")));

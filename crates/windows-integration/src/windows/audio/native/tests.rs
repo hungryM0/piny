@@ -174,7 +174,7 @@ impl SilentClient {
                 "--ignored",
                 "--nocapture",
             ])
-            .env("PATINA_AUDIO_RESOURCE_CASE", "silent-client")
+            .env("PINY_AUDIO_RESOURCE_CASE", "silent-client")
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

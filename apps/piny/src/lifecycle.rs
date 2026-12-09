@@ -1,4 +1,4 @@
-use patina_activity::exporter::ExporterControl;
+use piny_activity::exporter::ExporterControl;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
@@ -47,7 +47,7 @@ fn event_name(profile: &Path) -> HSTRING {
     for unit in profile_bytes.encode_wide() {
         hash.update(unit.to_le_bytes());
     }
-    let mut name = String::from(r"Local\Patina.Stop.");
+    let mut name = String::from(r"Local\Piny.Stop.");
     for byte in hash.finalize() {
         write!(name, "{byte:02x}").unwrap();
     }
@@ -79,7 +79,7 @@ pub(super) fn stop(profile: &Path) -> io::Result<()> {
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "等待 Patina 停止录制超时",
+                "等待 Piny 停止录制超时",
             ));
         }
         thread::sleep(Duration::from_millis(50));
@@ -88,7 +88,7 @@ pub(super) fn stop(profile: &Path) -> io::Result<()> {
 
 pub(super) fn run(stop: StopEvent, exporter: ExporterControl) -> io::Result<()> {
     let instance = unsafe { GetModuleHandleW(None)? }.into();
-    let class = w!("Patina.Background");
+    let class = w!("Piny.Background");
     let window_class = WNDCLASSW {
         hInstance: instance,
         lpszClassName: class,

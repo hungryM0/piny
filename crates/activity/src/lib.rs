@@ -1,4 +1,4 @@
-use patina_activity_model as domain;
+use piny_activity_model as domain;
 #[allow(
     dead_code,
     reason = "shared engine diagnostics are available to diagnostics"

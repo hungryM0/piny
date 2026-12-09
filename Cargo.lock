@@ -410,13 +410,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "patina"
+name = "pin-project-lite"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "piny"
 version = "2.0.3"
 dependencies = [
  "embed-resource",
  "httparse",
- "patina-activity",
- "patina-windows-integration",
+ "piny-activity",
+ "piny-windows-integration",
  "serde",
  "serde_json",
  "sha2",
@@ -426,31 +432,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-activity"
+name = "piny-activity"
 version = "2.0.3"
 dependencies = [
- "patina-activity-model",
- "patina-windows-integration",
+ "piny-activity-model",
+ "piny-windows-integration",
  "serde",
  "tokio",
  "windows",
 ]
 
 [[package]]
-name = "patina-activity-model"
+name = "piny-activity-model"
 version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
-name = "patina-windows-integration"
+name = "piny-windows-integration"
 version = "2.0.3"
 dependencies = [
  "base64",
  "chrono",
  "image",
- "patina-activity-model",
+ "piny-activity-model",
  "serde",
  "serde_json",
  "tokio",
@@ -458,12 +464,6 @@ dependencies = [
  "windows",
  "windows-core 0.101.0",
 ]
-
-[[package]]
-name = "pin-project-lite"
-version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "png"

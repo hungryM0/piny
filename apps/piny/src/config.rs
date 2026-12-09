@@ -1,4 +1,4 @@
-use patina_activity::exporter::ExporterSettings;
+use piny_activity::exporter::ExporterSettings;
 use serde::Deserialize;
 use std::{fs, io, net::SocketAddr, path::Path};
 
@@ -12,7 +12,6 @@ pub(super) struct Config {
 struct ConfigFile {
     listen: SocketAddr,
     idle_timeout_secs: u64,
-    anonymous_apps: Vec<String>,
 }
 
 impl Default for ConfigFile {
@@ -20,7 +19,6 @@ impl Default for ConfigFile {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 9464)),
             idle_timeout_secs: 900,
-            anonymous_apps: Vec::new(),
         }
     }
 }
@@ -67,7 +65,6 @@ impl Config {
             listen: file.listen,
             settings: ExporterSettings {
                 idle_timeout_secs: file.idle_timeout_secs,
-                anonymous_apps: file.anonymous_apps,
             },
         })
     }
@@ -83,7 +80,6 @@ mod tests {
         let config = Config::load(profile.path())?;
         assert_eq!(config.listen, SocketAddr::from(([127, 0, 0, 1], 9464)));
         assert_eq!(config.settings.idle_timeout_secs, 900);
-        assert!(config.settings.anonymous_apps.is_empty());
         assert!(profile.path().read_dir()?.next().is_none());
         Ok(())
     }
@@ -93,7 +89,7 @@ mod tests {
         let profile = tempfile::tempdir()?;
         fs::write(
             profile.path().join("exporter.json"),
-            r#"{"listen":"[::1]:9112","anonymous_apps":["示例.exe"]}"#,
+            r#"{"listen":"[::1]:9112"}"#,
         )?;
         let config = Config::load(profile.path())?;
         assert_eq!(
@@ -101,7 +97,6 @@ mod tests {
             SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 9112))
         );
         assert_eq!(config.settings.idle_timeout_secs, 900);
-        assert_eq!(config.settings.anonymous_apps, ["示例.exe"]);
         Ok(())
     }
 
@@ -112,6 +107,7 @@ mod tests {
             "{",
             "[]",
             r#"{"idle_tmeout_secs":60}"#,
+            r#"{"anonymous_apps":["示例.exe"]}"#,
             r#"{"listen":"localhost:9464"}"#,
             r#"{"listen":"127.0.0.1:0"}"#,
             r#"{"idle_timeout_secs":0}"#,

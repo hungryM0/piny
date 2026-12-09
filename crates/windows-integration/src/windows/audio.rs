@@ -1,4 +1,4 @@
-use patina_activity_model::tracking::{
+use piny_activity_model::tracking::{
     evaluate_sustained_participation_signal, sustained_participation_app_identity,
     AudioProbeStatus, AudioSessionFact, AudioSignalState, AudioSnapshot,
     SustainedParticipationSignalMatchResult, SustainedParticipationSignalSnapshot,
