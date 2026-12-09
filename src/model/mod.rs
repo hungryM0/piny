@@ -1,0 +1,197 @@
+mod contracts;
+mod filters;
+mod session;
+mod sustained;
+
+pub use contracts::*;
+pub use filters::should_track;
+pub use session::*;
+pub use sustained::*;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SustainedParticipationAppIdentity, SustainedParticipationKind,
+        SustainedParticipationSignalSnapshot, SustainedParticipationSignalSource,
+        SystemMediaPlaybackType, WindowTrackingCandidate, is_trackable_window,
+        resolve_sustained_participation_kind, should_track, signal_matches_window,
+        source_app_id_identity, sustained_participation_app_identity,
+    };
+
+    #[test]
+    fn should_track_filters_system_and_lifecycle_processes() {
+        assert!(!should_track("LockApp.exe"));
+        assert!(!should_track("SearchHost.exe"));
+        assert!(!should_track("obsidian-setup.exe"));
+        assert!(!should_track("cursor-updater.exe"));
+        assert!(!should_track("hrupdate.exe"));
+        assert!(!should_track("bscccloud-3.33.0.tmp"));
+        assert!(should_track("ui32.exe"));
+        assert!(should_track("wallpaper32.exe"));
+        assert!(should_track("wallpaper64.exe"));
+        assert!(should_track("wallpaperengine.exe"));
+        assert!(should_track("piny.exe"));
+        assert!(should_track("time_tracker.exe"));
+        assert!(should_track("time-tracker.exe"));
+        assert!(should_track("geek.exe"));
+        assert!(should_track("geek-uninstaller.exe"));
+        assert!(should_track("bcuninstaller.exe"));
+        assert!(should_track("Antigravity.exe"));
+        assert!(should_track("cmd.exe"));
+        assert!(should_track("powershell.exe"));
+        assert!(should_track("pwsh.exe"));
+        assert!(should_track("windowsterminal.exe"));
+        assert!(should_track("wt.exe"));
+        assert!(should_track("conhost.exe"));
+        assert!(should_track("openconsole.exe"));
+        assert!(should_track("explorer.exe"));
+    }
+
+    #[test]
+    fn sustained_participation_profiles_cover_known_audio_signal_apps() {
+        assert_eq!(
+            sustained_participation_app_identity("Zoom.exe", r"C:\Program Files\Zoom\Zoom.exe"),
+            Some(SustainedParticipationAppIdentity::Zoom)
+        );
+        assert_eq!(
+            sustained_participation_app_identity(
+                "douyin.exe",
+                r"C:\Program Files (x86)\ByteDance\douyin\douyin.exe"
+            ),
+            Some(SustainedParticipationAppIdentity::Douyin)
+        );
+        assert_eq!(
+            sustained_participation_app_identity("douyin_widget.exe", ""),
+            Some(SustainedParticipationAppIdentity::Douyin)
+        );
+        assert_eq!(
+            sustained_participation_app_identity(
+                "哔哩哔哩.exe",
+                r"C:\Program Files\bilibili\哔哩哔哩.exe"
+            ),
+            Some(SustainedParticipationAppIdentity::Bilibili)
+        );
+        assert_eq!(
+            sustained_participation_app_identity(
+                "Chrome.exe",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+            ),
+            Some(SustainedParticipationAppIdentity::Chrome)
+        );
+        assert_eq!(sustained_participation_app_identity("QQ.exe", ""), None);
+    }
+
+    #[test]
+    fn source_app_identity_matching_uses_known_aliases() {
+        assert_eq!(
+            source_app_id_identity("Chrome"),
+            Some(SustainedParticipationAppIdentity::Chrome)
+        );
+        assert_eq!(
+            source_app_id_identity("MSTeams_8wekyb3d8bbwe!MSTeams"),
+            Some(SustainedParticipationAppIdentity::Teams)
+        );
+        assert_eq!(
+            source_app_id_identity("BiliBiliPC"),
+            Some(SustainedParticipationAppIdentity::Bilibili)
+        );
+        assert_eq!(
+            source_app_id_identity("TencentMeeting"),
+            Some(SustainedParticipationAppIdentity::WeMeet)
+        );
+        assert_eq!(source_app_id_identity("Spotify"), None);
+    }
+
+    #[test]
+    fn signal_matching_requires_active_signal_and_matching_source() {
+        let signal = SustainedParticipationSignalSnapshot {
+            is_available: true,
+            is_active: true,
+            signal_source: Some(SustainedParticipationSignalSource::SystemMedia),
+            source_app_id: Some("Chrome".into()),
+            source_app_identity: Some(SustainedParticipationAppIdentity::Chrome),
+            playback_type: Some(SystemMediaPlaybackType::Video),
+        };
+
+        assert!(signal_matches_window(
+            "chrome.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            &signal
+        ));
+        assert!(!signal_matches_window(
+            "firefox.exe",
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+            &signal
+        ));
+    }
+
+    #[test]
+    fn signal_matching_accepts_unknown_apps_when_source_app_id_matches_window() {
+        let signal = SustainedParticipationSignalSnapshot {
+            is_available: true,
+            is_active: true,
+            signal_source: Some(SustainedParticipationSignalSource::SystemMedia),
+            source_app_id: Some("PotPlayerMini64".into()),
+            source_app_identity: None,
+            playback_type: Some(SystemMediaPlaybackType::Audio),
+        };
+
+        assert!(signal_matches_window(
+            "PotPlayerMini64.exe",
+            r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe",
+            &signal
+        ));
+        assert_eq!(
+            resolve_sustained_participation_kind(
+                "PotPlayerMini64.exe",
+                r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe",
+                &signal,
+            ),
+            Some(SustainedParticipationKind::Audio)
+        );
+    }
+
+    #[test]
+    fn browser_audio_signal_counts_as_sustained_participation() {
+        let audio_only_signal = SustainedParticipationSignalSnapshot {
+            is_available: true,
+            is_active: true,
+            signal_source: Some(SustainedParticipationSignalSource::AudioSession),
+            source_app_id: Some("Chrome.exe".into()),
+            source_app_identity: Some(SustainedParticipationAppIdentity::Chrome),
+            playback_type: None,
+        };
+        assert!(signal_matches_window(
+            "chrome.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            &audio_only_signal
+        ));
+        assert_eq!(
+            resolve_sustained_participation_kind(
+                "chrome.exe",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                &audio_only_signal,
+            ),
+            Some(SustainedParticipationKind::Audio)
+        );
+    }
+
+    #[test]
+    fn trackable_window_rejects_versioned_lifecycle_titles() {
+        let installer = WindowTrackingCandidate::from_window_fields(
+            "alma-0.0.750-win-x64.exe",
+            "Alma 安装",
+            "Chrome_WidgetWin_1",
+            false,
+        );
+        let app = WindowTrackingCandidate::from_window_fields(
+            "Alma.exe",
+            "Alma",
+            "Chrome_WidgetWin_1",
+            false,
+        );
+
+        assert!(!is_trackable_window(Some(installer)));
+        assert!(is_trackable_window(Some(app)));
+    }
+}

@@ -1,10 +1,6 @@
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, strip_shebang, tokenize};
 use serde::Deserialize;
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{error::Error, path::Path, process::Command};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn cargo(root: &Path, args: &[&str]) -> Result<()> {
@@ -161,44 +157,37 @@ fn exporter_dependencies(root: &Path) -> Result<()> {
     }
     check_app_binaries(&metadata.stdout)?;
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
-        for package in [
-            "piny",
-            "piny-activity",
-            "piny-activity-model",
-            "piny-windows-integration",
-        ] {
-            let output = Command::new(env!("CARGO"))
-                .current_dir(root)
-                .args([
-                    "tree",
-                    "--locked",
-                    "-p",
-                    package,
-                    "--target",
-                    target,
-                    "-e",
-                    "normal,build",
-                    "--prefix",
-                    "none",
-                    "--format",
-                    "{p}",
-                ])
-                .output()?;
-            if !output.status.success() {
-                return Err(format!(
-                    "cargo tree {package} {target}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                )
-                .into());
-            }
-            let tree = std::str::from_utf8(&output.stdout)?;
-            for name in tree
-                .lines()
-                .filter_map(|line| line.split_whitespace().next())
-            {
-                if forbidden_dependency(package, name) {
-                    return Err(format!("{target}: {package} pulls in {name}").into());
-                }
+        let output = Command::new(env!("CARGO"))
+            .current_dir(root)
+            .args([
+                "tree",
+                "--locked",
+                "-p",
+                "piny",
+                "--target",
+                target,
+                "-e",
+                "normal,build",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+            ])
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "cargo tree piny {target}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        let tree = std::str::from_utf8(&output.stdout)?;
+        for name in tree
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+        {
+            if forbidden_dependency(name) {
+                return Err(format!("{target}: piny pulls in {name}").into());
             }
         }
     }
@@ -217,27 +206,22 @@ fn exporter_dependencies(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn forbidden_dependency(package: &str, name: &str) -> bool {
+fn forbidden_dependency(name: &str) -> bool {
     let gui = matches!(name, "patina-ui" | "quietpro") || name.starts_with("gpui");
     let storage = name.starts_with("sqlx")
         || matches!(name, "patina-storage" | "libsqlite3-sys" | "rusqlite");
     let engine = matches!(name, "wasmi" | "wasmtime" | "wasmer");
-    name.contains("tauri")
-        || gui
-        || storage
-        || package == "piny-windows-integration" && (engine || name == "piny-activity")
+    name.contains("tauri") || gui || storage || engine
 }
 
 fn check_app_binaries(metadata: &[u8]) -> Result<()> {
     #[derive(Deserialize)]
     struct Workspace {
-        workspace_root: PathBuf,
         packages: Vec<Package>,
     }
     #[derive(Deserialize)]
     struct Package {
         name: String,
-        manifest_path: PathBuf,
         targets: Vec<Target>,
     }
     #[derive(Deserialize)]
@@ -246,10 +230,9 @@ fn check_app_binaries(metadata: &[u8]) -> Result<()> {
         kind: Vec<String>,
     }
     let workspace: Workspace = serde_json::from_slice(metadata)?;
-    let apps = workspace.workspace_root.join("apps");
     let mut binaries = Vec::new();
     for package in &workspace.packages {
-        if package.manifest_path.starts_with(&apps) {
+        if package.name != "xtask" {
             for target in &package.targets {
                 if target.kind.iter().any(|kind| kind == "bin") {
                     binaries.push((package.name.as_str(), target.name.as_str()));
@@ -296,13 +279,13 @@ mod tests {
 
     #[test]
     fn app_inventory_counts_binary_targets_and_excludes_tools() {
-        let mut workspace = serde_json::json!({"workspace_root": "/repo", "packages": [
-            {"name":"piny","manifest_path":"/repo/apps/piny/Cargo.toml","targets":[
+        let mut workspace = serde_json::json!({"packages": [
+            {"name":"piny","targets":[
                 {"name":"piny","kind":["lib"]}, {"name":"piny","kind":["bin"]},
                 {"name":"windows-resource-sample","kind":["example"]}]},
-            {"name":"helper","manifest_path":"/repo/apps/helper/Cargo.toml","targets":[
+            {"name":"helper","targets":[
                 {"name":"helper","kind":["lib"]}]},
-            {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","targets":[
+            {"name":"xtask","targets":[
                 {"name":"xtask","kind":["bin"]}]}
         ]});
         assert!(check_app_binaries(&serde_json::to_vec(&workspace).unwrap()).is_ok());
@@ -311,21 +294,20 @@ mod tests {
     }
 
     #[test]
-    fn role_libraries_keep_their_dependency_boundaries() {
-        assert!(forbidden_dependency("piny", "gpui-kit"));
-        assert!(!forbidden_dependency("piny", "piny-activity"));
-        for pkg in ["piny", "piny-activity", "piny-windows-integration"] {
-            for name in ["sqlx-core", "patina-storage", "libsqlite3-sys", "rusqlite"] {
-                assert!(forbidden_dependency(pkg, name));
-            }
+    fn exporter_keeps_dependency_boundaries() {
+        assert!(!forbidden_dependency("tokio"));
+        for name in [
+            "tauri-runtime",
+            "patina-ui",
+            "quietpro",
+            "gpui-kit",
+            "sqlx-core",
+            "patina-storage",
+            "libsqlite3-sys",
+            "rusqlite",
+            "wasmtime",
+        ] {
+            assert!(forbidden_dependency(name), "{name}");
         }
-        for name in ["piny-activity", "wasmtime"] {
-            assert!(forbidden_dependency("piny-windows-integration", name));
-        }
-        for name in ["patina-ui", "gpui-kit"] {
-            assert!(forbidden_dependency("piny-windows-integration", name));
-            assert!(forbidden_dependency("piny-activity", name));
-        }
-        assert!(forbidden_dependency("piny", "tauri-runtime"));
     }
 }
